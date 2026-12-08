@@ -49,5 +49,6 @@ from .core import (
     set_dismiss_emoji,
     get_dismiss_emoji,
     is_dismiss_reaction,
+    is_own_message,
     check_dismissed,
 )

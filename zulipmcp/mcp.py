@@ -275,6 +275,9 @@ class SessionState:
     user_email: Optional[str] = None
     active: bool = False
     started_at: Optional[float] = None
+    # The API key is an agent key: it posts as its human, whose own messages
+    # share my_user_id, so only actor-tagged ones are ours (see _is_own).
+    agent_key: bool = False
     # Last model id a write tool was given; the end_session farewell falls back to it.
     model: Optional[str] = None
 
@@ -289,6 +292,11 @@ class SessionState:
 
 
 _session = SessionState()
+
+
+def _is_own(msg: dict) -> bool:
+    """True if this session's account (or, with an agent key, this agent) sent msg."""
+    return zulip_core.is_own_message(msg, _session.my_user_id, _session.agent_key)
 
 
 def _remember_model(model: Optional[str]) -> Optional[str]:
@@ -329,6 +337,8 @@ def _init_session(stream: str, topic: str, num_messages: int = 0) -> str:
         _logger.error(f"_init_session: get_profile() failed: {profile}")
         return f"Error: failed to fetch bot profile — check credentials and connectivity ({profile.get('msg', 'unknown error')})"
     _session.my_user_id = profile.get("user_id")
+    # Servers with agent keys return agent_key on /users/me only for one.
+    _session.agent_key = profile.get("agent_key") is not None
     _logger.debug(f"_init_session: user_id={_session.my_user_id}")
 
     _session.stream = stream
@@ -444,7 +454,7 @@ def reply(content: str, model: Optional[str] = None) -> str:
     # execution (not during listen()), so the reaction event was never seen.
     if _session.last_sent_message_id and _session.my_user_id:
         dismissed_emoji = zulip_core.check_dismissed(
-            _session.last_sent_message_id, _session.my_user_id,
+            _session.last_sent_message_id, _session.my_user_id, _session.agent_key,
         )
         if dismissed_emoji:
             _logger.info(f"reply() found pre-existing dismiss :{dismissed_emoji}: on msg {_session.last_sent_message_id}")
@@ -459,7 +469,7 @@ def reply(content: str, model: Optional[str] = None) -> str:
     if _session.last_seen_message_id:
         missed = zulip_core.fetch_new_messages(
             _session.stream, _session.topic,
-            _session.last_seen_message_id, _session.my_user_id,
+            _session.last_seen_message_id, _session.my_user_id, _session.agent_key,
         )
         if missed:
             _logger.debug(f"reply() found {len(missed)} missed messages")
@@ -557,7 +567,7 @@ async def listen(timeout_hours: float, ctx: Context) -> str:
         # Check if user already reacted to dismiss while we were working.
         if _session.last_sent_message_id and _session.my_user_id:
             dismissed_emoji = zulip_core.check_dismissed(
-                _session.last_sent_message_id, _session.my_user_id,
+                _session.last_sent_message_id, _session.my_user_id, _session.agent_key,
             )
             if dismissed_emoji:
                 _logger.info(f"listen() found pre-existing dismiss :{dismissed_emoji}: on msg {_session.last_sent_message_id}")
@@ -572,7 +582,7 @@ async def listen(timeout_hours: float, ctx: Context) -> str:
         if _session.last_seen_message_id:
             catchup = zulip_core.fetch_new_messages(
                 _session.stream, _session.topic,
-                _session.last_seen_message_id, _session.my_user_id,
+                _session.last_seen_message_id, _session.my_user_id, _session.agent_key,
             )
             if catchup:
                 _session.last_seen_message_id = catchup[-1]["id"]
@@ -618,7 +628,8 @@ async def listen(timeout_hours: float, ctx: Context) -> str:
 
             # Check for dismiss reaction (e.g. :stop_sign: on a bot message)
             for r in reactions:
-                if zulip_core.is_dismiss_reaction(r, _session.my_user_id, _session.stream, _session.topic):
+                if zulip_core.is_dismiss_reaction(r, _session.my_user_id, _session.stream, _session.topic,
+                                                  agent_key=_session.agent_key):
                     emoji = r.get("emoji_name", "stop_sign")
                     _logger.info(f"listen() dismissed via :{emoji}: reaction")
                     return (
@@ -627,7 +638,7 @@ async def listen(timeout_hours: float, ctx: Context) -> str:
                     )
 
             # Filter own messages and /nobots
-            messages = [m for m in messages if m.get("sender_id") != _session.my_user_id]
+            messages = [m for m in messages if not _is_own(m)]
             if messages:
                 _session.last_seen_message_id = messages[-1]["id"]
             visible = zulip_core.filter_for_bot(messages)

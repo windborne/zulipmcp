@@ -328,16 +328,28 @@ def get_dismiss_emoji() -> set[str]:
     return _dismiss_emoji
 
 
+def is_own_message(msg: dict, my_user_id: Optional[int], agent_key: bool = False) -> bool:
+    """True if this account sent ``msg``.
+
+    An agent key posts as its human, so the human's own messages share its
+    sender id; with ``agent_key`` only those carrying ``actor`` count as ours.
+    """
+    return (my_user_id is not None and msg.get("sender_id") == my_user_id
+            and (not agent_key or "actor" in msg))
+
+
 def is_dismiss_reaction(event: dict, bot_user_id: int,
                         stream: Optional[str] = None,
-                        topic: Optional[str] = None) -> bool:
+                        topic: Optional[str] = None,
+                        agent_key: bool = False) -> bool:
     """Check if a reaction event is a dismiss signal on a bot-authored message.
 
     Returns True if:
     - The reaction is an "add" operation
     - The emoji matches a dismiss emoji
-    - The reactor is not the bot itself
-    - The reacted-on message was sent by the bot
+    - The reactor is not the bot itself (with ``agent_key``, a reaction from
+      the account's id is its human's, so it counts)
+    - The reacted-on message was sent by the bot (see is_own_message)
     - The reacted-on message is in the given stream/topic (if specified)
 
     The last checks require one API call to fetch the message.
@@ -350,7 +362,7 @@ def is_dismiss_reaction(event: dict, bot_user_id: int,
         return False
     if event.get("emoji_name") not in _dismiss_emoji:
         return False
-    if event.get("user_id") == bot_user_id:
+    if not agent_key and event.get("user_id") == bot_user_id:
         return False
 
     # Verify the reacted-on message was sent by this bot (and optionally
@@ -366,7 +378,7 @@ def is_dismiss_reaction(event: dict, bot_user_id: int,
         if result.get("result") != "success":
             return False
         msg = result.get("message", {})
-        if msg.get("sender_id") != bot_user_id:
+        if not is_own_message(msg, bot_user_id, agent_key):
             return False
         # Verify stream/topic if provided.
         # display_recipient is a string for stream messages but a list for DMs.
@@ -381,12 +393,14 @@ def is_dismiss_reaction(event: dict, bot_user_id: int,
         return False
 
 
-def check_dismissed(message_id: int, bot_user_id: int) -> Optional[str]:
+def check_dismissed(message_id: int, bot_user_id: int,
+                    agent_key: bool = False) -> Optional[str]:
     """Check if a bot message already has a dismiss reaction.
 
     Fetches the message via REST API and inspects its reactions list.
-    Returns the emoji name if a dismiss reaction from a non-bot user exists,
-    or None if no dismiss reaction is found.
+    Returns the emoji name if a dismiss reaction from a non-bot user exists
+    (with ``agent_key``, from anyone, since the account's own reactions are
+    its human's), or None if no dismiss reaction is found.
 
     This catches the race condition where a user reacts while the bot is
     busy (not in listen()), so the reaction event was never consumed.
@@ -402,7 +416,8 @@ def check_dismissed(message_id: int, bot_user_id: int) -> Optional[str]:
             return None
         msg = result.get("message", {})
         for reaction in msg.get("reactions", []):
-            if reaction.get("emoji_name") in _dismiss_emoji and reaction.get("user_id") != bot_user_id:
+            if reaction.get("emoji_name") in _dismiss_emoji and (
+                    agent_key or reaction.get("user_id") != bot_user_id):
                 return reaction["emoji_name"]
         return None
     except Exception:
@@ -886,8 +901,12 @@ def get_topic_messages(stream: str, topic: str, num_messages: int = 20,
 
 
 def fetch_new_messages(stream: str, topic: str, after_id: int,
-                       exclude_user_id: Optional[int] = None) -> list[dict]:
-    """Fetch messages after a given ID, optionally excluding a user. Sorted by ID."""
+                       exclude_user_id: Optional[int] = None,
+                       agent_key: bool = False) -> list[dict]:
+    """Fetch messages after a given ID, sorted by ID.
+
+    exclude_user_id drops that account's own messages (see is_own_message).
+    """
     if not is_private_stream_allowed(stream):
         return []
     result = get_client().get_messages({
@@ -905,7 +924,7 @@ def fetch_new_messages(stream: str, topic: str, after_id: int,
         return []
     msgs = result.get("messages", [])
     if exclude_user_id:
-        msgs = [m for m in msgs if m.get("sender_id") != exclude_user_id]
+        msgs = [m for m in msgs if not is_own_message(m, exclude_user_id, agent_key)]
     msgs.sort(key=lambda m: m["id"])
     return msgs
 
