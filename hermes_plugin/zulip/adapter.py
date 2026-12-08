@@ -27,7 +27,7 @@ from gateway.platforms.base import (
     MessageType,
     SendResult,
 )
-from zulipmcp.core import filter_for_bot
+from zulipmcp.core import actor_label, filter_for_bot
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +173,9 @@ def _format_topic_history(messages: list[dict[str, Any]]) -> str | None:
     parts = ["[Recent Zulip topic context before the activating mention]"]
     for message in messages:
         sender = message.get("sender_full_name") or message.get("sender_email") or "Unknown"
+        actor = actor_label(message)
+        if actor:
+            sender = f"{sender} [agent: {actor}]"
         parts.append(
             f"{sender} (message {message.get('id', '')}):\n"
             f"{message.get('content', '')}"

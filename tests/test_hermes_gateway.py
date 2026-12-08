@@ -599,3 +599,22 @@ def test_dm_and_topic_routing_tokens_round_trip_unicode() -> None:
 
     assert zulip_adapter._topic_from_thread_id(thread_id) == topic
     assert zulip_adapter._dm_recipients(chat_id) == ["john+bot@example.com"]
+
+
+def test_topic_context_labels_agent_messages() -> None:
+    adapter = _adapter(initial_history_messages=20)
+    api = FakeApiClient()
+    api.history = [
+        {"id": 1, "sender_full_name": "Alice", "content": "typed",
+         "type": "stream", "display_recipient": "agents", "subject": "Kiki setup"},
+        {"id": 2, "sender_full_name": "Alice", "content": "drafted",
+         "actor": {"name": "Helper", "model": "model-x"},
+         "type": "stream", "display_recipient": "agents", "subject": "Kiki setup"},
+    ]
+    adapter._api_client = api
+
+    asyncio.run(adapter._handle_message_event(_stream_message(message_id=4)))
+
+    context = adapter.handled[0].channel_context or ""
+    assert "Alice (message 1):\ntyped" in context
+    assert "Alice [agent: Helper · model-x] (message 2):\ndrafted" in context
