@@ -275,6 +275,8 @@ class SessionState:
     user_email: Optional[str] = None
     active: bool = False
     started_at: Optional[float] = None
+    # Last model id a write tool was given; reused for the end_session farewell.
+    model: Optional[str] = None
 
     def reset(self):
         self.stream = None
@@ -287,6 +289,14 @@ class SessionState:
 
 
 _session = SessionState()
+
+
+def _remember_model(model: Optional[str]) -> Optional[str]:
+    """Record a non-empty model id on the session and return it stripped."""
+    model = (model or "").strip() or None
+    if model:
+        _session.model = model
+    return model
 
 
 # ============================================================================
@@ -409,11 +419,12 @@ def set_context(stream: str, topic: str, num_messages: int = 20) -> str:
 
 
 @mcp.tool(tags={WRITE_TAG})
-def reply(content: str) -> str:
+def reply(content: str, model: Optional[str] = None) -> str:
     """Reply in the current session context.
 
     Args:
         content: The message content (supports Zulip markdown).
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
 
     Returns:
         Confirmation with the sent message ID.
@@ -460,7 +471,8 @@ def reply(content: str) -> str:
     too_long = _length_error(content, prefix)
     if too_long:
         return too_long
-    result = zulip_core.send_message(_session.stream, _session.topic, prefix + content)
+    result = zulip_core.send_message(_session.stream, _session.topic, prefix + content,
+                                     model=_remember_model(model))
     if result["result"] != "success":
         _logger.error(f"reply() send_message failed: {result}")
         return f"Error sending message: {result.get('msg', 'Unknown error')}"
@@ -762,7 +774,8 @@ def end_session(message: str = _DEFAULT_FAREWELL) -> str:
         if len(message) > budget:
             _logger.warning(f"end_session() trimmed oversized farewell to fit {zulip_core.MAX_MESSAGE_LENGTH}-char limit")
             message = message[:max(budget, 0)]
-        result = zulip_core.send_message(stream, topic, prefix + message + suffix)
+        result = zulip_core.send_message(stream, topic, prefix + message + suffix,
+                                         model=_session.model)
         if result["result"] != "success":
             _logger.error(f"end_session() farewell send_message failed: {result}")
         else:
@@ -1127,13 +1140,15 @@ def verify_message(message_id: int) -> str:
 # ============================================================================
 
 @mcp.tool(tags={WRITE_TAG})
-def send_message(stream: str, topic: str, content: str) -> str:
+def send_message(stream: str, topic: str, content: str,
+                 model: Optional[str] = None) -> str:
     """Send a message to a specific stream and topic (fire-and-forget).
 
     Args:
         stream: Stream/channel name.
         topic: Topic name.
         content: Message content (supports Zulip markdown).
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
     """
     err = _reject_if_cannot_write(stream)
     if err:
@@ -1142,19 +1157,22 @@ def send_message(stream: str, topic: str, content: str) -> str:
     too_long = _length_error(content, prefix)
     if too_long:
         return too_long
-    result = zulip_core.send_message(stream, topic, prefix + content)
+    result = zulip_core.send_message(stream, topic, prefix + content,
+                                     model=_remember_model(model))
     if result["result"] != "success":
         return f"Error sending message: {result.get('msg', 'Unknown error')}"
     return f"Message sent to #{stream} > {topic} (id: {result.get('id')})"
 
 
 @mcp.tool(tags={WRITE_TAG})
-def send_direct_message(recipients: list[str], content: str) -> str:
+def send_direct_message(recipients: list[str], content: str,
+                        model: Optional[str] = None) -> str:
     """Send a direct message (DM) to one or more users.
 
     Args:
         recipients: List of email addresses to send to (e.g., ["user@example.com"]).
         content: Message content (supports Zulip markdown).
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
     """
     if not recipients:
         return "Error: No recipients specified."
@@ -1162,7 +1180,8 @@ def send_direct_message(recipients: list[str], content: str) -> str:
     too_long = _length_error(content, prefix)
     if too_long:
         return too_long
-    result = zulip_core.send_direct_message(recipients, prefix + content)
+    result = zulip_core.send_direct_message(recipients, prefix + content,
+                                            model=_remember_model(model))
     if result["result"] != "success":
         return f"Error sending DM: {result.get('msg', 'Unknown error')}"
     recipient_str = ", ".join(recipients)
@@ -1203,7 +1222,7 @@ def remove_reaction(message_id: int, emoji_name: str,
 
 
 @mcp.tool(tags={WRITE_TAG})
-def edit_message(message_id: int, content: str) -> str:
+def edit_message(message_id: int, content: str, model: Optional[str] = None) -> str:
     """Edit a message the bot previously sent.
 
     Use this to update a previous reply in-place (e.g. progress updates,
@@ -1212,6 +1231,7 @@ def edit_message(message_id: int, content: str) -> str:
     Args:
         message_id: The ID of the message to edit (from reply confirmation).
         content: The new message content.
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
 
     Returns:
         Confirmation or error message.
@@ -1219,7 +1239,7 @@ def edit_message(message_id: int, content: str) -> str:
     too_long = _length_error(content)
     if too_long:
         return too_long
-    result = zulip_core.edit_message(message_id, content)
+    result = zulip_core.edit_message(message_id, content, model=_remember_model(model))
     if result.get("result") != "success":
         return f"Error editing message: {result.get('msg', 'Unknown error')}"
     return f"Message {message_id} updated."

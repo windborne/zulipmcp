@@ -28,7 +28,7 @@ def typing_ops(monkeypatch):
     """Record every send_typing op; stub the Zulip calls the tools make."""
     ops: list[str] = []
     monkeypatch.setattr(zulip_core, "send_typing", lambda s, t, op="start": ops.append(op) or {"result": "success"})
-    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c: {"result": "success", "id": 42})
+    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c, model=None: {"result": "success", "id": 42})
     monkeypatch.delenv("BOT_ALLOWED_WRITE_STREAMS", raising=False)
     monkeypatch.setattr(zulip_core, "is_stream_private", lambda stream: False)
     monkeypatch.setattr(zulip_core, "add_reaction", lambda *a, **k: {"result": "success"})
@@ -68,7 +68,7 @@ def test_disabled_stops_after_reply(typing_ops):
 
 def test_disabled_reply_stop_is_after_send(typing_ops, monkeypatch):
     order: list[str] = []
-    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c: order.append("send") or {"result": "success", "id": 42})
+    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c, model=None: order.append("send") or {"result": "success", "id": 42})
     monkeypatch.setattr(zulip_core, "send_typing", lambda s, t, op="start": order.append(op) or {"result": "success"})
     mcp.configure(auto_typing_start=False)
     _fn(mcp.reply)("hi")
