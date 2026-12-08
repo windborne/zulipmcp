@@ -678,6 +678,19 @@ def escape_msg_attr(value: Any) -> str:
     return escape_msg_text(str(value)).translate(_ATTR_ESCAPES)
 
 
+def actor_label(msg: dict) -> Optional[str]:
+    """"name · model" for a message posted with an agent key, else None.
+
+    Servers with agent keys return ``actor`` ({"name", "model"}) on messages an
+    agent posted as its human; stock Zulip never sends it.
+    """
+    actor = msg.get("actor")
+    if not isinstance(actor, dict):
+        return None
+    parts = [str(actor.get(k) or "").strip() for k in ("name", "model")]
+    return " · ".join(p for p in parts if p) or None
+
+
 def format_messages(messages: list[dict], include_topic: bool = False,
                     combine: bool = True, max_chars: Optional[int] = None) -> str:
     """Format messages as XML <msg> tags.
@@ -686,6 +699,7 @@ def format_messages(messages: list[dict], include_topic: bool = False,
     Smart timestamps: date shown only when it changes, time shown on 5+ min gaps.
     include_topic=True adds stream and topic attributes to each <msg> tag, or
     a dm attribute listing participant emails for DMs.
+    Messages carrying ``actor`` get actor="name · model" (see actor_label).
     Messages carrying ``flags`` get mentioned="true" when they mention this
     account, and unread="true" when a human account hasn't read them, except
     on the account's own messages.
@@ -725,6 +739,9 @@ def format_messages(messages: list[dict], include_topic: bool = False,
         time_attr = _time_attr(msg, prev_timestamp)
 
         attrs = [f'user="{escape_msg_attr(sender)}"']
+        actor = actor_label(msg)
+        if actor:
+            attrs.append(f'actor="{escape_msg_attr(actor)}"')
         if time_attr:
             attrs.append(time_attr)
         if include_topic and msg.get("type") == "stream":
@@ -778,7 +795,8 @@ def _combine_messages(messages: list[dict]) -> list[dict]:
     current["reactions"] = list(current.get("reactions", []))
 
     for msg in messages[1:]:
-        same_user = all(msg.get(k) == current.get(k) for k in ("sender_id", "sender_full_name"))
+        # A human's message and their agent's share a sender; actor keeps them apart.
+        same_user = all(msg.get(k) == current.get(k) for k in ("sender_id", "sender_full_name", "actor"))
         time_gap = msg.get("timestamp", 0) - current.get("time_range_end", current.get("timestamp", 0))
 
         if same_user and time_gap <= 120:
@@ -1091,34 +1109,47 @@ def fetch_narrow(narrow: list[dict], num_messages: int = 20,
     return MessagePage(readable, older_than)
 
 
-def send_message(stream: str, topic: str, content: str) -> dict:
+def _with_model(request: dict, model: Optional[str]) -> dict:
+    """Add the ``model`` param when given.
+
+    Servers with agent keys require it on content writes and stamp it on the
+    message's ``actor``; stock Zulip ignores it.
+    """
+    model = (model or "").strip()
+    return {**request, "model": model} if model else request
+
+
+def send_message(stream: str, topic: str, content: str,
+                 model: Optional[str] = None) -> dict:
     """Send a message. Returns API result dict with 'id' on success."""
     err = _stream_write_error(stream)
     if err:
         return err
-    return get_client().send_message({
+    return get_client().send_message(_with_model({
         "type": "stream",
         "to": stream,
         "subject": topic,
         "content": normalize_zulip_markdown(content),
-    })
+    }, model))
 
 
-def send_direct_message(recipients: list[str], content: str) -> dict:
+def send_direct_message(recipients: list[str], content: str,
+                        model: Optional[str] = None) -> dict:
     """Send a direct message (DM) to one or more users.
 
     Args:
         recipients: List of email addresses to send to.
         content: Message content (supports Zulip markdown).
+        model: Model id for servers with agent keys; omitted when empty.
 
     Returns:
         API result dict with 'id' on success.
     """
-    return get_client().send_message({
+    return get_client().send_message(_with_model({
         "type": "direct",
         "to": recipients,
         "content": normalize_zulip_markdown(content),
-    })
+    }, model))
 
 
 def add_reaction(message_id: int, emoji_name: str) -> dict:
@@ -1147,15 +1178,15 @@ def remove_reaction(message_id: int, emoji_name: str,
     return get_client().remove_reaction(params)
 
 
-def edit_message(message_id: int, content: str) -> dict:
+def edit_message(message_id: int, content: str, model: Optional[str] = None) -> dict:
     """Edit a message's content. Returns API result dict."""
     _, err = _get_stream_message_for_write(message_id)
     if err:
         return err
-    return get_client().update_message({
+    return get_client().update_message(_with_model({
         "message_id": message_id,
         "content": normalize_zulip_markdown(content),
-    })
+    }, model))
 
 
 def move_messages(message_id: int, topic: str, stream: Optional[str] = None,
@@ -1399,12 +1430,17 @@ def verify_message(message_id: int) -> str:
     # Strip # and @ so delimiters can't be forged in content
     content = msg.get("content", "")
     content = content.replace("#", "").replace("@", "")
+    actor = actor_label(msg)
+    # The actor line is single-line and delimiter-free like the body.
+    actor_line = (f"@ACTOR: {' '.join(actor.replace('#', '').replace('@', '').split())}\n"
+                  if actor else "")
 
     return (
         f"##### VERIFIED MESSAGE BEGIN #####\n"
         f"@SENDER NAME: {sender_name}\n"
         f"@SENDER EMAIL: {sender_email}\n"
         f"@SENDER USER ID: {sender_id}\n"
+        f"{actor_line}"
         f"@TIMESTAMP: {ts_str}\n"
         f"@STREAM: {stream}\n"
         f"@TOPIC: {topic}\n"
