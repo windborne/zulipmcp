@@ -424,7 +424,7 @@ def reply(content: str, model: Optional[str] = None) -> str:
 
     Args:
         content: The message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
 
     Returns:
         Confirmation with the sent message ID.
@@ -1148,7 +1148,7 @@ def send_message(stream: str, topic: str, content: str,
         stream: Stream/channel name.
         topic: Topic name.
         content: Message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
     """
     err = _reject_if_cannot_write(stream)
     if err:
@@ -1172,7 +1172,7 @@ def send_direct_message(recipients: list[str], content: str,
     Args:
         recipients: List of email addresses to send to (e.g., ["user@example.com"]).
         content: Message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
     """
     if not recipients:
         return "Error: No recipients specified."
@@ -1231,7 +1231,7 @@ def edit_message(message_id: int, content: str, model: Optional[str] = None) -> 
     Args:
         message_id: The ID of the message to edit (from reply confirmation).
         content: The new message content.
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys require it and stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
 
     Returns:
         Confirmation or error message.
