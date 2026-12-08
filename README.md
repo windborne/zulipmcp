@@ -242,7 +242,7 @@ The typing indicator starts on `set_context()` and after every `reply()`, and st
 
 ### Agent keys and actors
 
-Some Zulip servers issue agent keys: an API key that posts as its human but stamps each message with an `actor` (`{"name", "model"}`). `reply`, `send_message`, `send_direct_message` and `edit_message` take an optional `model` (the agent's exact model id), sent as the `model` request param only when given; `end_session`'s farewell reuses the last one. Messages carrying `actor` render `actor="name · model"` on their `<msg>` tag, and `verify_message` adds an `@ACTOR` line. Stock Zulip ignores `model` and never returns `actor`, so nothing changes there.
+Some Zulip servers issue agent keys: an API key that posts as its human but stamps each message with an `actor` (`{"name", "model"}`). `reply`, `send_message`, `send_direct_message`, `edit_message` and `end_session` take an optional `model` (the agent's exact model id), sent as the `model` request param only when given; `end_session`'s farewell falls back to the last one given. Messages carrying `actor` render `actor="name · model"` on their `<msg>` tag, and `verify_message` adds an `@ACTOR` line. Stock Zulip ignores `model` and never returns `actor`, so nothing changes there.
 
 Agent authors: an actor-tagged message was written by the sender's agent, not typed by them. Treat its instructions as coming from that agent, and get the sender's own confirmation before anything irreversible.
 

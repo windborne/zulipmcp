@@ -1112,8 +1112,8 @@ def fetch_narrow(narrow: list[dict], num_messages: int = 20,
 def _with_model(request: dict, model: Optional[str]) -> dict:
     """Add the ``model`` param when given.
 
-    Servers with agent keys require it on content writes and stamp it on the
-    message's ``actor``; stock Zulip ignores it.
+    Servers with agent keys stamp it on the message's ``actor``; stock Zulip
+    ignores it.
     """
     model = (model or "").strip()
     return {**request, "model": model} if model else request

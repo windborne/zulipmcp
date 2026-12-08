@@ -275,7 +275,7 @@ class SessionState:
     user_email: Optional[str] = None
     active: bool = False
     started_at: Optional[float] = None
-    # Last model id a write tool was given; reused for the end_session farewell.
+    # Last model id a write tool was given; the end_session farewell falls back to it.
     model: Optional[str] = None
 
     def reset(self):
@@ -731,7 +731,7 @@ _DEFAULT_FAREWELL = ":wave: Signing off"
 
 
 @mcp.tool(tags={WRITE_TAG})
-def end_session(message: str = _DEFAULT_FAREWELL) -> str:
+def end_session(message: str = _DEFAULT_FAREWELL, model: Optional[str] = None) -> str:
     """End the current session gracefully.
     Writes a clean exit marker so the listener knows this was intentional.
 
@@ -741,11 +741,13 @@ def end_session(message: str = _DEFAULT_FAREWELL) -> str:
     Args:
         message: Farewell message to post before ending.
             Defaults to ":wave: Signing off". Pass "" for a silent exit.
+        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
 
     Returns:
         Confirmation that the session has ended.
     """
     _logger.info(f"end_session() called: stream={_session.stream}, topic={_session.topic}, message={bool(message)}")
+    _remember_model(model)
 
     # Write exit markers before anything else — even if session isn't active,
     # DM sessions may never call set_context() but still need the marker.
