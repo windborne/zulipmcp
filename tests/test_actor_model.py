@@ -112,7 +112,6 @@ def test_end_session_farewell_reuses_last_model(session: list[tuple[str, Any]]) 
     assert session[-1][1] == "model-x"
 
 
-
 def test_end_session_farewell_without_model(session: list[tuple[str, Any]]) -> None:
     _fn(mcp.end_session)("bye")
     assert session == [(session[0][0], None)]

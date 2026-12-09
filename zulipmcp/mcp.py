@@ -280,7 +280,7 @@ class SessionState:
     # share my_user_id, so only actor-tagged ones are ours (see _is_own).
     agent_key: bool = False
     # Last model id a write tool was given, kept for the process (one process
-    # serves one model); the end_session farewell falls back to it.
+    # serves one model); the end_session farewell reuses it.
     model: Optional[str] = None
 
     def reset(self):
@@ -310,7 +310,7 @@ def _harness() -> Optional[str]:
         params = get_context().session.client_params
     except (RuntimeError, AttributeError):  # called outside an MCP request
         return None
-    # The mcp SDK renamed clientInfo to client_info in 2.0; fastmcp 3 still ships 1.x
+    # mcp SDK 1.x (fastmcp 3) spells it clientInfo, 2.x (fastmcp 4) client_info
     info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
     if info is None:
         return None
