@@ -83,7 +83,7 @@ def test_disabled_reply_stop_failure_never_raises(typing_ops, monkeypatch):
 
 def test_disabled_still_stops_on_end_session(typing_ops):
     mcp.configure(auto_typing_start=False)
-    _fn(mcp.end_session)("", model="m")
+    _fn(mcp.end_session)("")
     assert typing_ops == ["stop"]
 
 

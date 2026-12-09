@@ -108,18 +108,13 @@ def test_tools_forward_model(session: list[tuple[str, Any]]) -> None:
 def test_end_session_farewell_reuses_last_model(session: list[tuple[str, Any]]) -> None:
     _fn(mcp.reply)("a", model="model-x")
     _fn(mcp.reply)("b", model="  ")  # blank doesn't overwrite
-    _fn(mcp.end_session)("bye", model="")
+    _fn(mcp.end_session)("bye")
     assert session[-1][1] == "model-x"
 
 
-def test_end_session_takes_model(session: list[tuple[str, Any]]) -> None:
-    _fn(mcp.reply)("a", model="model-x")
-    _fn(mcp.end_session)("bye", model="model-y")
-    assert session[-1][1] == "model-y"
-
 
 def test_end_session_farewell_without_model(session: list[tuple[str, Any]]) -> None:
-    _fn(mcp.end_session)("bye", model="")
+    _fn(mcp.end_session)("bye")
     assert session == [(session[0][0], None)]
 
 
@@ -191,7 +186,7 @@ def test_verify_message_reports_actor(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "@ACTOR" not in core.verify_message(1)
 
 
-WRITES_REQUIRING_MODEL = ("reply", "send_message", "send_direct_message", "edit_message", "end_session")
+WRITES_REQUIRING_MODEL = ("reply", "send_message", "send_direct_message", "edit_message")
 
 
 def test_model_required_in_schemas() -> None:
@@ -204,6 +199,7 @@ def test_model_required_in_schemas() -> None:
     for name in WRITES_REQUIRING_MODEL:
         assert "model" in params[name].get("required", []), name
         assert "harness" not in params[name]["properties"], name
+    assert "model" not in params["end_session"]["properties"]
 
 
 @pytest.mark.parametrize("client_info, expected", [
