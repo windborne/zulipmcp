@@ -479,7 +479,7 @@ def reply(content: str, model: str) -> str:
             return (
                 f"Session dismissed: a user reacted with :{dismissed_emoji}: on your message "
                 f"(msg {_session.last_sent_message_id}) while you were working. "
-                "Do NOT send your reply. End the session gracefully by calling end_session(\"\")."
+                "Do NOT send your reply. End the session gracefully by calling end_session(\"\", model=...)."
             )
 
     # Check for missed messages before sending
@@ -592,7 +592,7 @@ async def listen(timeout_hours: float, ctx: Context) -> str:
                 return (
                     f"Session dismissed: a user reacted with :{dismissed_emoji}: on your message "
                     f"(msg {_session.last_sent_message_id}) while you were working. "
-                    "End the session gracefully by calling end_session(\"\")."
+                    "End the session gracefully by calling end_session(\"\", model=...)."
                 )
 
         # Catch up on any messages that arrived since last_seen before
@@ -652,7 +652,7 @@ async def listen(timeout_hours: float, ctx: Context) -> str:
                     _logger.info(f"listen() dismissed via :{emoji}: reaction")
                     return (
                         f"Session dismissed: a user reacted with :{emoji}: on your message. "
-                        "End the session gracefully by calling end_session(\"\")."
+                        "End the session gracefully by calling end_session(\"\", model=...)."
                     )
 
             # Filter own messages and /nobots
@@ -760,7 +760,7 @@ _DEFAULT_FAREWELL = ":wave: Signing off"
 
 
 @mcp.tool(tags={WRITE_TAG})
-def end_session(message: str = _DEFAULT_FAREWELL, model: Optional[str] = None) -> str:
+def end_session(message: str = _DEFAULT_FAREWELL, *, model: str) -> str:
     """End the current session gracefully.
     Writes a clean exit marker so the listener knows this was intentional.
 
@@ -770,7 +770,7 @@ def end_session(message: str = _DEFAULT_FAREWELL, model: Optional[str] = None) -
     Args:
         message: Farewell message to post before ending.
             Defaults to ":wave: Signing off". Pass "" for a silent exit.
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5), required on every call; servers with agent keys stamp it on the message.
 
     Returns:
         Confirmation that the session has ended.
