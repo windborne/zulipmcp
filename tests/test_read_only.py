@@ -46,7 +46,6 @@ WRITE_TOOLS = {
     "listen",
     "move_messages",
     "remove_reaction",
-    "update_message_flags",
     "reply",
     "resolve_topic",
     "send_direct_message",
@@ -54,6 +53,7 @@ WRITE_TOOLS = {
     "set_context",
     "stop_typing",
     "typing",
+    "update_message_flags",
     "upload_file",
 }
 

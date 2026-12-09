@@ -1254,21 +1254,24 @@ def update_message_flags(message_ids: list[int],
                          op: Literal["add", "remove"]) -> str:
     """Add or remove a personal flag on messages (star/unstar, mark read/unread).
 
-    Flags are per-user: they change only this account's own view of the messages.
+    Flags are this account's own state; others see `read` only via read
+    receipts, where the realm enables them.
 
     Args:
-        message_ids: IDs of the messages to update.
+        message_ids: IDs of the messages to update (at most 100).
         flag: "starred", "read", or "collapsed".
         op: "add" to set the flag, "remove" to clear it.
     """
     if not message_ids:
         return "Error: Provide at least one message ID."
+    if len(message_ids) > 100:
+        return "Error: At most 100 message IDs per call."
     result = zulip_core.update_message_flags(message_ids, flag, op)
     if result["result"] != "success":
         return f"Error updating message flags: {result.get('msg', 'Unknown error')}"
-    changed = result.get("messages", [])
+    # Zulip's "messages" field just echoes the request, so report the request, not changes.
     verb = "Added" if op == "add" else "Removed"
-    out = f"{verb} flag '{flag}' on {len(changed)} message(s): {changed}"
+    out = f"{verb} flag '{flag}' on {len(message_ids)} message(s)."
     # Marking unread skips messages in channels this account is not subscribed to.
     skipped = result.get("ignored_because_not_subscribed_channels")
     if skipped:

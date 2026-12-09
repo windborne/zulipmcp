@@ -46,7 +46,12 @@ try:
 except ValueError:
     MAX_MESSAGE_LENGTH = 10000
 
-_FENCE_RE = re.compile(r'^(`{3,}|~{3,})')
+# Zulip's fence opener (zerver/lib/markdown/fenced_code.py FENCE_RE, language class verbatim),
+# matched on the raw line: any indent means no fence, and the rest of the line must be a
+# language plus optional header, so inline ```x``` is not a fence.
+_FENCE_RE = re.compile(r'^(`{3,}|~{3,})[ ]*(?:\{?\.?([a-zA-Z0-9_+-./#]+)[ ]*([^ ~`][^~`]*)?\}?)?$')
+# Fence languages whose contents Zulip renders as Markdown; every other fence is code.
+_MARKDOWN_FENCES = frozenset({'quote', 'quoted', 'spoiler'})
 # Inline code spans with variable-length delimiters (`` `x` ``, ``` ``x`` ```),
 # mirroring Python-Markdown's backtick pairing.
 _INLINE_CODE_RE = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)')
@@ -132,7 +137,8 @@ def normalize_zulip_markdown(content: str) -> str:
        autolinked URL, and a URL *preceded* by ``**`` never autolinks at
        all, so the rewrite also upgrades bold URLs to clickable links.
 
-    Both fixes skip fenced code blocks and indented code.  The bold/link
+    Both fixes skip fenced code blocks (fences follow Zulip's rules; ``quote``
+    and ``spoiler`` fences hold Markdown, not code) and indented code.  The bold/link
     fix also skips inline code spans; the table fix also skips blockquotes.
     Accepted edge case: a URL whose path literally contains ``**`` is
     truncated at the asterisks (literal ``*`` in URLs should be
@@ -146,35 +152,38 @@ def normalize_zulip_markdown(content: str) -> str:
 
     lines = content.split('\n')
     result: list[str] = []
-    in_fence = False
-    fence_char: str | None = None
-    fence_len = 0
+    # Open fences, innermost last: (fence line, contents are code). Zulip closes a fence only
+    # on a line identical to its opener, and opens nested fences inside quote/spoiler only.
+    fences: list[tuple[str, bool]] = []
+    after_fence = False  # Zulip pads fenced blocks with blank lines, so no table fix needed
 
     for i, line in enumerate(lines):
+        if fences:
+            fence, is_code = fences[-1]
+            if line.rstrip() == fence:
+                fences.pop()
+                result.append(line)
+                after_fence = True
+                continue
+            if is_code:
+                result.append(line)
+                continue
+
+        m = _FENCE_RE.match(line)
+        if m:
+            fences.append((m.group(1), (m.group(2) or '').lower() not in _MARKDOWN_FENCES))
+            result.append(line)
+            after_fence = True
+            continue
+
         is_indented = line.startswith(('    ', '\t'))
         stripped = line.strip()
-
-        m = None if is_indented else _FENCE_RE.match(stripped)
-        if m:
-            fence_chars = m.group(1)
-            after_fence = stripped[len(fence_chars):]
-            if not in_fence:
-                in_fence, fence_char, fence_len = True, fence_chars[0], len(fence_chars)
-            elif fence_chars[0] == fence_char and len(fence_chars) >= fence_len and not after_fence:
-                in_fence = False
-                fence_char = None
-            result.append(line)
-            continue
-
-        if in_fence:
-            result.append(line)
-            continue
-
         if (
             stripped
             and '|' in stripped
             and result
             and result[-1].strip()
+            and not after_fence
             and not stripped.startswith('>')
             and not is_indented
             and i + 1 < len(lines)
@@ -186,6 +195,7 @@ def normalize_zulip_markdown(content: str) -> str:
             line = _fix_bold_links(line)
 
         result.append(line)
+        after_fence = False
 
     return '\n'.join(result)
 

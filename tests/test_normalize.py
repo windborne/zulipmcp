@@ -74,6 +74,40 @@ def test_tab_indented_tildes_do_not_close_a_fence() -> None:
     assert normalize_zulip_markdown(text) == expected
 
 
+def test_fence_needs_column_zero() -> None:
+    text = "1. step\n   ```\n   [**x**](https://example.org)"
+    expected = "1. step\n   ```\n   **[x](https://example.org)**"
+    assert normalize_zulip_markdown(text) == expected
+
+
+def test_fence_closes_only_on_identical_line() -> None:
+    text = "```\n  ```\n````\n[**x**](https://example.org)\n```\n[**y**](https://example.org)"
+    expected = "```\n  ```\n````\n[**x**](https://example.org)\n```\n**[y](https://example.org)**"
+    assert normalize_zulip_markdown(text) == expected
+
+
+def test_inline_triple_backticks_do_not_open_a_fence() -> None:
+    text = "```x``` inline\n[**y**](https://example.org)"
+    assert normalize_zulip_markdown(text) == "```x``` inline\n**[y](https://example.org)**"
+
+
+def test_spoiler_and_quote_contents_are_markdown() -> None:
+    text = (
+        "```spoiler Sources\n[**a**](https://example.org)\n```\n"
+        "~~~quote\n[**b**](https://example.org)\n~~~"
+    )
+    expected = (
+        "```spoiler Sources\n**[a](https://example.org)**\n```\n"
+        "~~~quote\n**[b](https://example.org)**\n~~~"
+    )
+    assert normalize_zulip_markdown(text) == expected
+
+
+def test_code_nested_in_spoiler_untouched() -> None:
+    text = "````spoiler S\n```\n[**a**](https://example.org)\n```\n````"
+    assert normalize_zulip_markdown(text) == text
+
+
 def test_skips_blockquote():
     text = "paragraph\n> | h1 | h2 |\n> | --- | --- |"
     assert normalize_zulip_markdown(text) == text
