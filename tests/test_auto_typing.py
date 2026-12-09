@@ -28,7 +28,7 @@ def typing_ops(monkeypatch):
     """Record every send_typing op; stub the Zulip calls the tools make."""
     ops: list[str] = []
     monkeypatch.setattr(zulip_core, "send_typing", lambda s, t, op="start": ops.append(op) or {"result": "success"})
-    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c, model=None: {"result": "success", "id": 42})
+    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c, **k: {"result": "success", "id": 42})
     monkeypatch.delenv("BOT_ALLOWED_WRITE_STREAMS", raising=False)
     monkeypatch.setattr(zulip_core, "is_stream_private", lambda stream: False)
     monkeypatch.setattr(zulip_core, "add_reaction", lambda *a, **k: {"result": "success"})
@@ -50,7 +50,7 @@ def test_default_starts_on_set_context(typing_ops):
 
 
 def test_default_restarts_after_reply(typing_ops):
-    assert _fn(mcp.reply)("hi").startswith("Message sent")
+    assert _fn(mcp.reply)("hi", "m").startswith("Message sent")
     assert typing_ops == ["start"]
 
 
@@ -62,23 +62,23 @@ def test_disabled_suppresses_set_context_start(typing_ops):
 
 def test_disabled_stops_after_reply(typing_ops):
     mcp.configure(auto_typing_start=False)
-    assert _fn(mcp.reply)("hi").startswith("Message sent")
+    assert _fn(mcp.reply)("hi", "m").startswith("Message sent")
     assert typing_ops == ["stop"]
 
 
 def test_disabled_reply_stop_is_after_send(typing_ops, monkeypatch):
     order: list[str] = []
-    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c, model=None: order.append("send") or {"result": "success", "id": 42})
+    monkeypatch.setattr(zulip_core, "send_message", lambda s, t, c, **k: order.append("send") or {"result": "success", "id": 42})
     monkeypatch.setattr(zulip_core, "send_typing", lambda s, t, op="start": order.append(op) or {"result": "success"})
     mcp.configure(auto_typing_start=False)
-    _fn(mcp.reply)("hi")
+    _fn(mcp.reply)("hi", "m")
     assert order == ["send", "stop"]
 
 
 def test_disabled_reply_stop_failure_never_raises(typing_ops, monkeypatch):
     mcp.configure(auto_typing_start=False)
     monkeypatch.setattr(zulip_core, "send_typing", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert _fn(mcp.reply)("hi").startswith("Message sent")
+    assert _fn(mcp.reply)("hi", "m").startswith("Message sent")
 
 
 def test_disabled_still_stops_on_end_session(typing_ops):
@@ -106,7 +106,7 @@ def test_disabled_leaves_explicit_typing_tool(typing_ops):
 
 def test_start_failure_never_raises(typing_ops, monkeypatch):
     monkeypatch.setattr(zulip_core, "send_typing", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert _fn(mcp.reply)("hi").startswith("Message sent")
+    assert _fn(mcp.reply)("hi", "m").startswith("Message sent")
 
 
 def test_unknown_hook_still_rejected():

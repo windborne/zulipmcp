@@ -1,4 +1,4 @@
-"""Agent-key support: the optional ``model`` write param and the ``actor`` message attribute."""
+"""Agent-key support: the ``model`` and ``harness`` write params and the ``actor`` message attribute."""
 import importlib
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -60,12 +60,21 @@ def test_model_param_sent_only_when_given(client: FakeClient, send: Callable[...
     assert given == {**baseline, "model": "model-x"}
 
 
+@pytest.mark.parametrize("send", SENDS.values(), ids=SENDS.keys())
+def test_harness_param_sent_only_when_given(client: FakeClient, send: Callable[..., dict]) -> None:
+    send(model="m", harness="  ")
+    send(model="m", harness=" Claude Code ")
+    blank, given = client.requests
+    assert "harness" not in blank
+    assert given == {**blank, "harness": "Claude Code"}
+
+
 @pytest.fixture
 def session(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
     """An active session whose core sends are recorded as (content, model)."""
     sent: list[tuple[str, Any]] = []
 
-    def record(*args: Any, model: Any = None) -> dict:
+    def record(*args: Any, model: Any = None, harness: Any = None) -> dict:
         sent.append((args[-1], model))
         return {"result": "success", "id": 42}
 
@@ -87,7 +96,7 @@ def session(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
 
 
 def test_tools_forward_model(session: list[tuple[str, Any]]) -> None:
-    _fn(mcp.reply)("a")
+    _fn(mcp.reply)("a", model="")
     _fn(mcp.reply)("b", model="model-x")
     _fn(mcp.send_message)("eng", "t", "c", model="model-y")
     _fn(mcp.send_direct_message)(["a@example.com"], "d", model="model-y")
@@ -180,3 +189,48 @@ def test_verify_message_reports_actor(monkeypatch: pytest.MonkeyPatch) -> None:
 
     msg.pop("actor")
     assert "@ACTOR" not in core.verify_message(1)
+
+
+WRITES_REQUIRING_MODEL = ("reply", "send_message", "send_direct_message", "edit_message")
+
+
+def test_model_required_in_schemas() -> None:
+    import asyncio
+
+    async def schemas() -> dict[str, dict]:
+        return {t.name: t.parameters for t in await mcp.mcp.list_tools()}
+
+    params = asyncio.run(schemas())
+    for name in WRITES_REQUIRING_MODEL:
+        assert "model" in params[name].get("required", []), name
+        assert "harness" not in params[name]["properties"], name
+    assert "model" not in params["end_session"].get("required", [])
+
+
+@pytest.mark.parametrize("client_info, expected", [
+    ({"name": "claude-code", "title": "Claude Code", "version": "1"}, "Claude Code"),
+    ({"name": "codex-mcp-client", "version": "1"}, "codex-mcp-client"),
+])
+def test_harness_from_client_info(monkeypatch: pytest.MonkeyPatch,
+                                  client_info: dict, expected: str) -> None:
+    import asyncio
+
+    from fastmcp import Client
+    from mcp.types import Implementation
+
+    sent: list[Any] = []
+    monkeypatch.setattr(core, "send_direct_message",
+                        lambda *a, **k: sent.append(k) or {"result": "success", "id": 1})
+    monkeypatch.setattr(mcp, "_get_prefix", lambda: "")
+
+    async def call() -> None:
+        async with Client(mcp.mcp, client_info=Implementation(**client_info)) as c:
+            await c.call_tool("send_direct_message",
+                              {"recipients": ["a@example.com"], "content": "hi", "model": "m"})
+
+    asyncio.run(call())
+    assert sent == [{"model": "m", "harness": expected}]
+
+
+def test_harness_outside_mcp_request_is_none() -> None:
+    assert mcp._harness() is None

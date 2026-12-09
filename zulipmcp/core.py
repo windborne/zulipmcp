@@ -694,15 +694,15 @@ def escape_msg_attr(value: Any) -> str:
 
 
 def actor_label(msg: dict) -> Optional[str]:
-    """"name · model" for a message posted with an agent key, else None.
+    """"name · model · harness" for a message posted with an agent key, else None.
 
-    Servers with agent keys return ``actor`` ({"name", "model"}) on messages an
-    agent posted as its human; stock Zulip never sends it.
+    Servers with agent keys return ``actor`` ({"name", "model", "harness"}) on
+    messages an agent posted as its human; stock Zulip never sends it.
     """
     actor = msg.get("actor")
     if not isinstance(actor, dict):
         return None
-    parts = [str(actor.get(k) or "").strip() for k in ("name", "model")]
+    parts = [str(actor.get(k) or "").strip() for k in ("name", "model", "harness")]
     return " · ".join(p for p in parts if p) or None
 
 
@@ -1128,47 +1128,49 @@ def fetch_narrow(narrow: list[dict], num_messages: int = 20,
     return MessagePage(readable, older_than)
 
 
-def _with_model(request: dict, model: Optional[str]) -> dict:
-    """Add the ``model`` param when given.
+def _with_actor(request: dict, model: Optional[str], harness: Optional[str]) -> dict:
+    """Add the ``model`` and ``harness`` params that are given.
 
-    Servers with agent keys stamp it on the message's ``actor``; stock Zulip
-    ignores it.
+    Servers with agent keys stamp them on the message's ``actor``; stock Zulip
+    ignores them.
     """
-    model = (model or "").strip()
-    return {**request, "model": model} if model else request
+    given = {k: v.strip() for k, v in (("model", model), ("harness", harness)) if v and v.strip()}
+    return {**request, **given}
 
 
 def send_message(stream: str, topic: str, content: str,
-                 model: Optional[str] = None) -> dict:
+                 model: Optional[str] = None, harness: Optional[str] = None) -> dict:
     """Send a message. Returns API result dict with 'id' on success."""
     err = _stream_write_error(stream)
     if err:
         return err
-    return get_client().send_message(_with_model({
+    return get_client().send_message(_with_actor({
         "type": "stream",
         "to": stream,
         "subject": topic,
         "content": normalize_zulip_markdown(content),
-    }, model))
+    }, model, harness))
 
 
 def send_direct_message(recipients: list[str], content: str,
-                        model: Optional[str] = None) -> dict:
+                        model: Optional[str] = None, harness: Optional[str] = None) -> dict:
     """Send a direct message (DM) to one or more users.
 
     Args:
         recipients: List of email addresses to send to.
         content: Message content (supports Zulip markdown).
         model: Model id for servers with agent keys; omitted when empty.
+        harness: The agent's client (e.g. Claude Code) for servers with agent keys;
+            omitted when empty.
 
     Returns:
         API result dict with 'id' on success.
     """
-    return get_client().send_message(_with_model({
+    return get_client().send_message(_with_actor({
         "type": "direct",
         "to": recipients,
         "content": normalize_zulip_markdown(content),
-    }, model))
+    }, model, harness))
 
 
 def add_reaction(message_id: int, emoji_name: str) -> dict:
@@ -1197,15 +1199,16 @@ def remove_reaction(message_id: int, emoji_name: str,
     return get_client().remove_reaction(params)
 
 
-def edit_message(message_id: int, content: str, model: Optional[str] = None) -> dict:
+def edit_message(message_id: int, content: str, model: Optional[str] = None,
+                 harness: Optional[str] = None) -> dict:
     """Edit a message's content. Returns API result dict."""
     _, err = _get_stream_message_for_write(message_id)
     if err:
         return err
-    return get_client().update_message(_with_model({
+    return get_client().update_message(_with_actor({
         "message_id": message_id,
         "content": normalize_zulip_markdown(content),
-    }, model))
+    }, model, harness))
 
 
 def move_messages(message_id: int, topic: str, stream: Optional[str] = None,

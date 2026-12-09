@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 from fastmcp import FastMCP
 from fastmcp.server.context import Context
+from fastmcp.server.dependencies import get_context
 
 from . import core as zulip_core
 
@@ -300,6 +301,22 @@ def _is_own(msg: dict) -> bool:
     return zulip_core.is_own_message(msg, _session.my_user_id, _session.agent_key)
 
 
+def _harness() -> Optional[str]:
+    """The MCP client's display name (clientInfo ``title``, else ``name``), or None.
+
+    Read from the client's ``initialize`` on every call, since the agent never passes it.
+    """
+    try:
+        params = get_context().session.client_params
+    except (RuntimeError, AttributeError):  # called outside an MCP request
+        return None
+    # The mcp SDK renamed clientInfo to client_info in 2.0; fastmcp 3 still ships 1.x
+    info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
+    if info is None:
+        return None
+    return (info.title or info.name or "").strip() or None
+
+
 def _remember_model(model: Optional[str]) -> Optional[str]:
     """Record a non-empty model id on the session and return it stripped."""
     model = (model or "").strip() or None
@@ -430,12 +447,12 @@ def set_context(stream: str, topic: str, num_messages: int = 20) -> str:
 
 
 @mcp.tool(tags={WRITE_TAG})
-def reply(content: str, model: Optional[str] = None) -> str:
+def reply(content: str, model: str) -> str:
     """Reply in the current session context.
 
     Args:
         content: The message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5), required on every call; servers with agent keys stamp it on the message.
 
     Returns:
         Confirmation with the sent message ID.
@@ -483,7 +500,7 @@ def reply(content: str, model: Optional[str] = None) -> str:
     if too_long:
         return too_long
     result = zulip_core.send_message(_session.stream, _session.topic, prefix + content,
-                                     model=_remember_model(model))
+                                     model=_remember_model(model), harness=_harness())
     if result["result"] != "success":
         _logger.error(f"reply() send_message failed: {result}")
         return f"Error sending message: {result.get('msg', 'Unknown error')}"
@@ -789,7 +806,7 @@ def end_session(message: str = _DEFAULT_FAREWELL, model: Optional[str] = None) -
             _logger.warning(f"end_session() trimmed oversized farewell to fit {zulip_core.MAX_MESSAGE_LENGTH}-char limit")
             message = message[:max(budget, 0)]
         result = zulip_core.send_message(stream, topic, prefix + message + suffix,
-                                         model=_session.model)
+                                         model=_session.model, harness=_harness())
         if result["result"] != "success":
             _logger.error(f"end_session() farewell send_message failed: {result}")
         else:
@@ -1154,15 +1171,14 @@ def verify_message(message_id: int) -> str:
 # ============================================================================
 
 @mcp.tool(tags={WRITE_TAG})
-def send_message(stream: str, topic: str, content: str,
-                 model: Optional[str] = None) -> str:
+def send_message(stream: str, topic: str, content: str, model: str) -> str:
     """Send a message to a specific stream and topic (fire-and-forget).
 
     Args:
         stream: Stream/channel name.
         topic: Topic name.
         content: Message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5), required on every call; servers with agent keys stamp it on the message.
     """
     err = _reject_if_cannot_write(stream)
     if err:
@@ -1172,21 +1188,20 @@ def send_message(stream: str, topic: str, content: str,
     if too_long:
         return too_long
     result = zulip_core.send_message(stream, topic, prefix + content,
-                                     model=_remember_model(model))
+                                     model=_remember_model(model), harness=_harness())
     if result["result"] != "success":
         return f"Error sending message: {result.get('msg', 'Unknown error')}"
     return f"Message sent to #{stream} > {topic} (id: {result.get('id')})"
 
 
 @mcp.tool(tags={WRITE_TAG})
-def send_direct_message(recipients: list[str], content: str,
-                        model: Optional[str] = None) -> str:
+def send_direct_message(recipients: list[str], content: str, model: str) -> str:
     """Send a direct message (DM) to one or more users.
 
     Args:
         recipients: List of email addresses to send to (e.g., ["user@example.com"]).
         content: Message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5), required on every call; servers with agent keys stamp it on the message.
     """
     if not recipients:
         return "Error: No recipients specified."
@@ -1195,7 +1210,7 @@ def send_direct_message(recipients: list[str], content: str,
     if too_long:
         return too_long
     result = zulip_core.send_direct_message(recipients, prefix + content,
-                                            model=_remember_model(model))
+                                            model=_remember_model(model), harness=_harness())
     if result["result"] != "success":
         return f"Error sending DM: {result.get('msg', 'Unknown error')}"
     recipient_str = ", ".join(recipients)
@@ -1236,7 +1251,7 @@ def remove_reaction(message_id: int, emoji_name: str,
 
 
 @mcp.tool(tags={WRITE_TAG})
-def edit_message(message_id: int, content: str, model: Optional[str] = None) -> str:
+def edit_message(message_id: int, content: str, model: str) -> str:
     """Edit a message the bot previously sent.
 
     Use this to update a previous reply in-place (e.g. progress updates,
@@ -1245,7 +1260,7 @@ def edit_message(message_id: int, content: str, model: Optional[str] = None) -> 
     Args:
         message_id: The ID of the message to edit (from reply confirmation).
         content: The new message content.
-        model: Your exact model id (e.g. claude-opus-5-5); servers with agent keys stamp it on the message.
+        model: Your exact model id (e.g. claude-opus-5-5), required on every call; servers with agent keys stamp it on the message.
 
     Returns:
         Confirmation or error message.
@@ -1253,7 +1268,8 @@ def edit_message(message_id: int, content: str, model: Optional[str] = None) -> 
     too_long = _length_error(content)
     if too_long:
         return too_long
-    result = zulip_core.edit_message(message_id, content, model=_remember_model(model))
+    result = zulip_core.edit_message(message_id, content, model=_remember_model(model),
+                                     harness=_harness())
     if result.get("result") != "success":
         return f"Error editing message: {result.get('msg', 'Unknown error')}"
     return f"Message {message_id} updated."
