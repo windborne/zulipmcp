@@ -47,8 +47,8 @@ except ValueError:
     MAX_MESSAGE_LENGTH = 10000
 
 # Zulip's fence opener (zerver/lib/markdown/fenced_code.py FENCE_RE, language class verbatim),
-# matched on the raw line: any indent means no fence, and the rest of the line must be a
-# language plus optional header, so inline ```x``` is not a fence.
+# matched with leading whitespace kept: any indent means no fence, and the rest of the line
+# must be a language plus optional header, so inline ```x``` is not a fence.
 _FENCE_RE = re.compile(r'^(`{3,}|~{3,})[ ]*(?:\{?\.?([a-zA-Z0-9_+-./#]+)[ ]*([^ ~`][^~`]*)?\}?)?$')
 # Fence languages whose contents Zulip renders as Markdown; every other fence is code.
 _MARKDOWN_FENCES = frozenset({'quote', 'quoted', 'spoiler'})
@@ -169,7 +169,7 @@ def normalize_zulip_markdown(content: str) -> str:
                 result.append(line)
                 continue
 
-        m = _FENCE_RE.match(line)
+        m = _FENCE_RE.match(line.rstrip())
         if m:
             fences.append((m.group(1), (m.group(2) or '').lower() not in _MARKDOWN_FENCES))
             result.append(line)

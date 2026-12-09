@@ -1,4 +1,6 @@
 """Tests for normalize_zulip_markdown — table blank lines and bold/link rewrites."""
+import pytest
+
 from zulipmcp.core import normalize_zulip_markdown
 
 
@@ -84,6 +86,12 @@ def test_fence_closes_only_on_identical_line() -> None:
     text = "```\n  ```\n````\n[**x**](https://example.org)\n```\n[**y**](https://example.org)"
     expected = "```\n  ```\n````\n[**x**](https://example.org)\n```\n**[y](https://example.org)**"
     assert normalize_zulip_markdown(text) == expected
+
+
+@pytest.mark.parametrize("opener", ["```\r", "```\t"])
+def test_fence_opener_ignores_trailing_whitespace(opener: str) -> None:
+    text = f"{opener}\n[**x**](https://example.org)\n```"
+    assert normalize_zulip_markdown(text) == text
 
 
 def test_inline_triple_backticks_do_not_open_a_fence() -> None:
