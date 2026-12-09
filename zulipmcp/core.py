@@ -151,9 +151,10 @@ def normalize_zulip_markdown(content: str) -> str:
     fence_len = 0
 
     for i, line in enumerate(lines):
+        is_indented = line.startswith(('    ', '\t'))
         stripped = line.strip()
 
-        m = _FENCE_RE.match(stripped)
+        m = None if is_indented else _FENCE_RE.match(stripped)
         if m:
             fence_chars = m.group(1)
             after_fence = stripped[len(fence_chars):]
@@ -175,14 +176,13 @@ def normalize_zulip_markdown(content: str) -> str:
             and result
             and result[-1].strip()
             and not stripped.startswith('>')
-            and not line.startswith('    ')
-            and not line.startswith('\t')
+            and not is_indented
             and i + 1 < len(lines)
             and _is_table_separator(lines[i + 1])
         ):
             result.append('')
 
-        if not line.startswith('    ') and not line.startswith('\t'):
+        if not is_indented:
             line = _fix_bold_links(line)
 
         result.append(line)
@@ -1197,6 +1197,15 @@ def remove_reaction(message_id: int, emoji_name: str,
     if reaction_type is not None:
         params["reaction_type"] = reaction_type
     return get_client().remove_reaction(params)
+
+
+def update_message_flags(message_ids: list[int], flag: str, op: str) -> dict:
+    """Add or remove a personal message flag (e.g. "starred", "read"). Returns API result dict."""
+    return get_client().update_message_flags({
+        "messages": message_ids,
+        "op": op,
+        "flag": flag,
+    })
 
 
 def edit_message(message_id: int, content: str, model: Optional[str] = None,
