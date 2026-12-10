@@ -279,7 +279,7 @@ class SessionState:
     # The API key is an agent key: it posts as its human, whose own messages
     # share my_user_id, so only actor-tagged ones are ours (see _is_own).
     agent_key: bool = False
-    # Last model id a write tool was given, kept for the process (one process
+    # Last model id a message tool was given, kept for the process (one process
     # serves one model); the end_session farewell reuses it.
     model: Optional[str] = None
 

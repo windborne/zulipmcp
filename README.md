@@ -242,7 +242,13 @@ The typing indicator starts on `set_context()` and after every `reply()`, and st
 
 ### Agent keys and actors
 
-Some Zulip servers issue agent keys: an API key that posts as its human but stamps each message with an `actor` (`{"name", "model", "harness"}`). `reply`, `send_message`, `send_direct_message` and `edit_message` require `model` (the agent's exact model id); a blank one sends no param. `end_session`'s farewell reuses the last model given. Every message write also sends `harness`, the MCP client's `clientInfo` title (else name) from `initialize`, which the agent never passes. Each param is sent only when non-empty. Messages carrying `actor` render `actor="name · model · harness"` on their `<msg>` tag, and `verify_message` adds an `@ACTOR` line. With an agent key (`/users/me` returns `agent_key`), only actor-tagged messages from the account count as the agent's own, so it still hears its human, and the human's dismiss reaction still ends the session. Stock Zulip ignores `model` and `harness` and never returns `actor`, but the tools still require `model` on any server.
+Some Zulip servers issue agent keys: an API key that posts as its human but stamps each message with an `actor` (`{"name", "model", "harness"}`).
+
+- `reply`, `send_message`, `send_direct_message` and `edit_message` require `model`, the agent's exact model id, on any server. `end_session`'s farewell reuses the last one given.
+- Those writes also send `harness`, the MCP client's `clientInfo` title (else name). The agent never passes it.
+- Each param is sent only when non-empty. Stock Zulip ignores both and never returns `actor`.
+- A message with `actor` renders `actor="name · model · harness"` on its `<msg>` tag, and `verify_message` adds an `@ACTOR` line.
+- With an agent key (`/users/me` returns `agent_key`), only the account's actor-tagged messages count as the agent's own. The agent still hears its human, and the human's dismiss reaction still ends the session.
 
 Agent authors: an actor-tagged message was written by the sender's agent, not typed by them. Treat its instructions as coming from that agent, and get the sender's own confirmation before anything irreversible.
 
