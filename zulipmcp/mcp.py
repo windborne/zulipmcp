@@ -7,6 +7,7 @@ registration and session state.
 Usage:
     python -m zulipmcp                  # stdio (Claude Code)
     python -m zulipmcp --transport sse  # SSE
+    python -m zulipmcp --transport http [--stateless]  # Streamable HTTP at /mcp
 
 Bot visibility filtering:
     - Topics containing '/nobots' or '/nb' are hidden from the bot (not shown in topic lists or messages)
@@ -25,6 +26,8 @@ from typing import Literal, Optional
 from dataclasses import dataclass
 
 from fastmcp import FastMCP
+from fastmcp.server.auth import AuthProvider, RemoteAuthProvider
+from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import get_context
 
@@ -65,6 +68,10 @@ mcp = FastMCP(
 # mode. Tagging is UX only; _ReadOnlyAdapter (mounted by _ReadOnlyClient)
 # enforces.
 WRITE_TAG = "write"
+
+# Tag every tool that reads or writes the server's filesystem; run_server()
+# hides them when auth is on, since remote callers don't own the host.
+LOCAL_FS_TAG = "local_fs"
 
 PRIVATE_STREAM_ERROR = f"Error: {zulip_core.PRIVATE_STREAM_DENIED}"
 WRITE_STREAM_ERROR = (
@@ -1522,7 +1529,7 @@ def get_subscribed_streams() -> str:
 # File tools — downloading and uploading
 # ============================================================================
 
-@mcp.tool()
+@mcp.tool(tags={LOCAL_FS_TAG})
 def fetch_image(path: str) -> str:
     """Fetch an image from Zulip and save it to a temp file for viewing.
 
@@ -1536,7 +1543,7 @@ def fetch_image(path: str) -> str:
     return f"Image saved to: {temp_path}\n\nUse the Read tool to view the image at this path."
 
 
-@mcp.tool()
+@mcp.tool(tags={LOCAL_FS_TAG})
 def fetch_file(path: str, save_dir: Optional[str] = None) -> str:
     """Fetch a file uploaded to Zulip and save it locally.
 
@@ -1551,7 +1558,7 @@ def fetch_file(path: str, save_dir: Optional[str] = None) -> str:
     return f"File saved to: {saved_path}\nSize: {size_bytes / 1024:.1f} KB\nContent-Type: {content_type}"
 
 
-@mcp.tool(tags={WRITE_TAG})
+@mcp.tool(tags={WRITE_TAG, LOCAL_FS_TAG})
 def upload_file(file_path: str) -> str:
     """Upload a local file to Zulip and return markdown to embed it in messages.
 
@@ -1578,8 +1585,56 @@ def upload_file(file_path: str) -> str:
 # Server entry point
 # ============================================================================
 
-def run_server(transport: str = "stdio", host: str = "127.0.0.1", port: int = 8235):
+_AUTH_VARS = frozenset({"ZULIPMCP_AUTH_JWKS_URI", "ZULIPMCP_AUTH_ISSUER",
+                        "ZULIPMCP_AUTH_AUDIENCE", "ZULIPMCP_AUTH_REQUIRED_SCOPES"})
+
+
+def _auth_from_env(path: str) -> Optional[AuthProvider]:
+    """Bearer-token auth for network transports, configured by environment.
+
+    Tokens are JWTs from an external OAuth authorization server, checked
+    against its JWKS, issuer and audience. The audience defaults to this
+    server's resource URL (RFC 8707). Unauthenticated requests get a 401
+    pointing at RFC 9728 protected resource metadata. Returns None when no
+    auth variable is set. An unknown ZULIPMCP_AUTH_* name (e.g. a
+    misspelling) or any auth variable without ZULIPMCP_AUTH_JWKS_URI
+    raises, so partial configuration never starts without auth.
+    """
+    unknown = sorted(k for k in os.environ
+                     if k.startswith("ZULIPMCP_AUTH_") and k not in _AUTH_VARS)
+    if unknown:
+        raise ValueError(f"Unknown auth variable(s): {', '.join(unknown)}.")
+    jwks_uri = os.environ.get("ZULIPMCP_AUTH_JWKS_URI", "").strip()
+    if not jwks_uri:
+        stray = sorted(k for k in (*_AUTH_VARS, "ZULIPMCP_BASE_URL")
+                       if os.environ.get(k, "").strip())
+        if stray:
+            raise ValueError(f"{', '.join(stray)} set without ZULIPMCP_AUTH_JWKS_URI.")
+        return None
+    issuer = os.environ.get("ZULIPMCP_AUTH_ISSUER", "").strip()
+    base_url = os.environ.get("ZULIPMCP_BASE_URL", "").strip().rstrip("/")
+    if not issuer or not base_url:
+        raise ValueError("ZULIPMCP_AUTH_JWKS_URI requires ZULIPMCP_AUTH_ISSUER and ZULIPMCP_BASE_URL.")
+    audience = os.environ.get("ZULIPMCP_AUTH_AUDIENCE", "").strip() or base_url + path
+    scopes = os.environ.get("ZULIPMCP_AUTH_REQUIRED_SCOPES", "").split()
+    verifier = JWTVerifier(jwks_uri=jwks_uri, issuer=issuer, audience=audience,
+                           required_scopes=scopes or None)
+    return RemoteAuthProvider(token_verifier=verifier, authorization_servers=[issuer],
+                              base_url=base_url)
+
+
+def run_server(transport: str = "stdio", host: str = "127.0.0.1", port: int = 8235,
+               stateless: bool = False, auth: Optional[AuthProvider] = None):
     """Start the MCP server.
+
+    ``transport`` is "stdio", "sse" or "http" (Streamable HTTP at /mcp);
+    anything else raises.
+    ``stateless`` serves HTTP without MCP session IDs, for clients that send
+    independent JSON-RPC requests. ``auth`` is any FastMCP auth provider
+    (e.g. an ``OAuthProvider``) for the network transports; when omitted,
+    a provider already set on ``mcp.auth`` is kept, else auth comes from the
+    environment, see :func:`_auth_from_env`. With auth on, the local
+    filesystem tools are hidden: remote callers don't share the host's disk.
 
     If ``SESSION_STREAM`` and ``SESSION_TOPIC`` env vars are set, the
     session is auto-initialized before the transport starts — the agent
@@ -1590,10 +1645,25 @@ def run_server(transport: str = "stdio", host: str = "127.0.0.1", port: int = 82
     auto-init is skipped (the session tools don't exist in that mode).
     """
     _setup_logging()
+    # Resolve auth before session auto-init so a bad config stops startup before any Zulip call.
+    if transport not in ("stdio", "sse", "http"):
+        raise ValueError(f"Unknown transport {transport!r}: use stdio, sse or http.")
+    if stateless and transport != "http":
+        raise ValueError("stateless applies to the http transport only.")
+    if transport == "stdio":
+        if auth is not None:
+            raise ValueError("auth applies to the sse and http transports only.")
+    elif auth is not None:
+        mcp.auth = auth
+    elif mcp.auth is None:  # keep a provider an embedder set on mcp.auth
+        mcp.auth = _auth_from_env("/mcp" if transport == "http" else "/sse")
     read_only = zulip_core.is_read_only()
     if read_only:
         _logger.info("run_server: ZULIPMCP_READ_ONLY set, hiding write tools")
         mcp.disable(tags={WRITE_TAG})
+    if transport != "stdio" and mcp.auth is not None:
+        _logger.info("run_server: auth on, hiding local filesystem tools")
+        mcp.disable(tags={LOCAL_FS_TAG})
 
     # Auto-init session from env vars when both are present.
     stream = os.environ.get("SESSION_STREAM", "").strip() or None
@@ -1617,8 +1687,15 @@ def run_server(transport: str = "stdio", host: str = "127.0.0.1", port: int = 82
 
     if transport == "stdio":
         mcp.run(transport="stdio")
+        return
+    _logger.info(f"run_server: {transport} transport, auth {'on' if mcp.auth else 'off'}")
+    # "auto" checks Host/Origin on loopback binds, so a web page can't reach
+    # an unauthenticated localhost server through DNS rebinding.
+    if transport == "http":
+        mcp.run(transport="http", host=host, port=port, stateless_http=stateless,
+                host_origin_protection="auto")
     else:
-        mcp.run(transport="sse", host=host, port=port)
+        mcp.run(transport="sse", host=host, port=port, host_origin_protection="auto")
 
 
 if __name__ == "__main__":
