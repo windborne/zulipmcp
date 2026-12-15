@@ -146,6 +146,23 @@ def test_failed_request_skips_the_event(spawned: list[int]) -> None:
     assert spawned == [102]
 
 
+def test_failed_wake_can_retry_on_a_later_edit(spawned: list[int]) -> None:
+    class Flaky(FakeClient):
+        fail = True
+
+        def get_subscriptions(self) -> dict[str, Any]:
+            if self.fail:
+                raise TimeoutError("timed out")
+            return super().get_subscriptions()
+
+    client = Flaky({101: _msg(101)})
+    waker = _waker(client)
+    waker.handle(_new(_msg(101), ["mentioned"]))
+    client.fail = False
+    waker.handle(_edit(101, ["mentioned"]))
+    assert spawned == [101]
+
+
 def test_edit_in_a_live_topic_waits_for_the_session_to_end(
         spawned: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
     alive = {"s": True}

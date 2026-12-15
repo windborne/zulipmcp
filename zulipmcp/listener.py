@@ -193,9 +193,9 @@ class _Waker:
         if res.get("result") != "success":
             return
         msg = res["message"]
-        # A running session only hears new messages, so it would never see
-        # this edit. Leave it unrecorded, so an edit after the session ends
-        # still wakes, and unacknowledged.
+        # A running session hears only new messages, so it would never see
+        # this edit. Leave it unrecorded so an edit after the session ends
+        # still wakes, and skip the :eyes: since nothing will answer.
         if msg.get("type") == "stream" and _session_alive(msg["display_recipient"], msg["subject"]):
             return
         self.wake(msg)
@@ -205,14 +205,14 @@ class _Waker:
         if (msg.get("type") != "stream" or msg["id"] in self._woken
                 or zulip_core.is_own_message(msg, self.me, self.agent_key)):
             return
-        self._woken[msg["id"]] = None
-        if len(self._woken) > WOKEN_MAX:
-            del self._woken[next(iter(self._woken))]
         stream = msg["display_recipient"]
         topic = msg["subject"]
 
+        # Ids are recorded only after the lookups, so a request that fails
+        # here leaves the message free to wake on a later edit.
         if not self._is_subscribed(stream):
             if self._is_stream_private(stream):
+                self._record(msg["id"])
                 # Private stream the bot wasn't invited to — send error
                 if zulip_core.is_stream_write_allowed(stream):
                     try:
@@ -233,11 +233,17 @@ class _Waker:
             else:
                 print(f"[listener] Failed to auto-subscribe to #{stream}", file=sys.stderr)
 
+        self._record(msg["id"])
         try:
             self.client.add_reaction({"message_id": msg["id"], "emoji_name": "eyes"})
         except Exception:
             pass
         _spawn(self.cfg, msg)
+
+    def _record(self, msg_id: int) -> None:
+        self._woken[msg_id] = None
+        if len(self._woken) > WOKEN_MAX:
+            del self._woken[next(iter(self._woken))]
 
     def _is_subscribed(self, stream_name: str) -> bool:
         """Check if the bot is subscribed to a stream."""
