@@ -146,7 +146,7 @@ def test_edits_that_do_not_wake(spawned: list[int], event: dict[str, Any], msg_i
 ])
 def test_edit_own_and_non_stream(spawned: list[int], agent_key: bool,
                                  msg: dict[str, Any], woke: bool) -> None:
-    _waker(FakeClient({101: msg}), agent_key).handle(_edit(101, ["soft_mentioned"]))
+    _waker(FakeClient({101: msg}), agent_key).handle(_edit(101, ["mentioned", "soft_mentioned"]))
     assert spawned == ([101] if woke else [])
 
 
