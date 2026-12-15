@@ -135,6 +135,30 @@ def test_edit_own_and_non_stream(spawned: list[int], agent_key: bool,
     assert spawned == ([101] if woke else [])
 
 
+def test_failed_request_skips_the_event(spawned: list[int]) -> None:
+    class TimingOut(FakeClient):
+        def get_raw_message(self, message_id: int) -> dict[str, Any]:
+            raise TimeoutError("timed out")
+
+    waker = _waker(TimingOut({101: _msg(101), 102: _msg(102)}))
+    waker.handle(_edit(101, ["mentioned"]))  # must not raise out of the callback
+    waker.handle(_new(_msg(102), ["mentioned"]))
+    assert spawned == [102]
+
+
+def test_edit_in_a_live_topic_waits_for_the_session_to_end(
+        spawned: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
+    alive = {"s": True}
+    monkeypatch.setattr(listener, "_session_alive", lambda stream, topic: alive["s"])
+    client = FakeClient({101: _msg(101)})
+    waker = _waker(client)
+    waker.handle(_edit(101, ["mentioned"]))  # the running session never sees edits
+    assert spawned == [] and client.reactions == []
+    alive["s"] = False
+    waker.handle(_edit(101, ["mentioned"]))
+    assert spawned == [101]
+
+
 def test_unknown_watermark_waits_for_first_message_event(spawned: list[int]) -> None:
     client = FakeClient({50: _msg(50), 120: _msg(120), 130: _msg(130)})
     waker = _waker(client, watermark=None)

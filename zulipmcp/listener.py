@@ -72,15 +72,20 @@ def _slug(text: str) -> str:
     return slug[:100]
 
 
+def _session_alive(stream: str, topic: str) -> bool:
+    """True if a spawned session for this (stream, topic) is still running."""
+    with _lock:
+        p = _sessions.get((stream.lower(), topic.lower()))
+        return p is not None and p.poll() is None
+
+
 def _spawn(cfg: Config, msg: dict[str, Any]) -> None:
     """Launch an agent session for this message, if not already running."""
     stream, topic = msg["display_recipient"], msg["subject"]
     key = (stream.lower(), topic.lower())
 
-    with _lock:
-        p = _sessions.get(key)
-        if p and p.poll() is None:
-            return  # session alive
+    if _session_alive(stream, topic):
+        return
 
     cfg.log_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d_%H%M%S")
@@ -160,6 +165,13 @@ class _Waker:
         self._woken: dict[int, None] = {}  # insertion-ordered, bounded set
 
     def handle(self, event: dict[str, Any]) -> None:
+        """Event callback. A failed request skips this event; raising would stop the listener."""
+        try:
+            self._dispatch(event)
+        except Exception as e:
+            print(f"[listener] Skipped {event.get('type')} event: {e!r}", file=sys.stderr)
+
+    def _dispatch(self, event: dict[str, Any]) -> None:
         if event.get("type") == "message":
             msg = event["message"]
             if self.watermark is None:
@@ -178,8 +190,15 @@ class _Waker:
                 or self.watermark is None or msg_id <= self.watermark):
             return
         res = self.client.get_raw_message(msg_id)
-        if res.get("result") == "success":
-            self.wake(res["message"])
+        if res.get("result") != "success":
+            return
+        msg = res["message"]
+        # A running session only hears new messages, so it would never see
+        # this edit. Leave it unrecorded, so an edit after the session ends
+        # still wakes, and unacknowledged.
+        if msg.get("type") == "stream" and _session_alive(msg["display_recipient"], msg["subject"]):
+            return
+        self.wake(msg)
 
     def wake(self, msg: dict[str, Any]) -> None:
         """Subscribe if needed, ack with :eyes:, and spawn a session for ``msg``."""

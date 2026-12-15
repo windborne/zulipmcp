@@ -155,7 +155,7 @@ strictly so a project-local server with the same name cannot shadow it.
 
 ## Listener
 
-The optional `zulipmcp.listener` module watches Zulip for @mentions and spawns one headless agent session per (stream, topic). It also wakes on soft mentions (a flag some servers set for mentions that don't notify) and on edits that add a mention to a stream message. It supports Claude Code by default, Codex with `--backend codex`, and [OpenCode](https://opencode.ai/) with `--backend opencode`. It's the glue between Zulip events and the agent backend -- the MCP server handles all the Zulip tools, the listener just handles lifecycle.
+The optional `zulipmcp.listener` module watches Zulip for @mentions and spawns one headless agent session per (stream, topic). It also wakes on soft mentions (a flag some servers set for mentions that don't notify) and on edits that add a mention to a stream message sent after the listener started. It supports Claude Code by default, Codex with `--backend codex`, and [OpenCode](https://opencode.ai/) with `--backend opencode`. It's the glue between Zulip events and the agent backend -- the MCP server handles all the Zulip tools, the listener just handles lifecycle.
 
 ```bash
 # Minimal -- uses ./.zuliprc, ./.mcp.json (if present), and the bundled default prompt
