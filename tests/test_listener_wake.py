@@ -49,8 +49,9 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def _waker(client: FakeClient, agent_key: bool = False,
-           watermark: int | None = STARTUP_NEWEST) -> listener._Waker:
-    cfg = listener.Config(zuliprc=Path(".zuliprc"))
+           watermark: int | None = STARTUP_NEWEST,
+           wake_on: list[str] | None = None) -> listener._Waker:
+    cfg = listener.Config(zuliprc=Path(".zuliprc"), wake_on=wake_on)
     return listener._Waker(cfg, client, ME, agent_key, watermark)
 
 
@@ -88,7 +89,20 @@ def test_new_message_flags(spawned: list[int], flags: list[str], woke: bool) -> 
 ])
 def test_own_and_non_stream_messages(spawned: list[int], agent_key: bool,
                                      msg: dict[str, Any], woke: bool) -> None:
-    _waker(FakeClient(), agent_key).handle(_new(msg, ["mentioned"]))
+    _waker(FakeClient(), agent_key).handle(_new(msg, ["mentioned", "soft_mentioned"]))
+    assert spawned == ([101] if woke else [])
+
+
+@pytest.mark.parametrize(("agent_key", "wake_on", "flags", "woke"), [
+    (True, None, ["mentioned"], False),  # an agent key's loud mentions are its human's
+    (True, None, ["soft_mentioned"], True),
+    (True, ["mentioned", "soft_mentioned"], ["mentioned"], True),
+    (False, ["soft_mentioned"], ["mentioned"], False),
+    (False, [], ["mentioned", "soft_mentioned"], False),
+])
+def test_wake_on(spawned: list[int], agent_key: bool, wake_on: list[str] | None,
+                 flags: list[str], woke: bool) -> None:
+    _waker(FakeClient(), agent_key, wake_on=wake_on).handle(_new(_msg(101), flags))
     assert spawned == ([101] if woke else [])
 
 
@@ -131,7 +145,7 @@ def test_edits_that_do_not_wake(spawned: list[int], event: dict[str, Any], msg_i
 ])
 def test_edit_own_and_non_stream(spawned: list[int], agent_key: bool,
                                  msg: dict[str, Any], woke: bool) -> None:
-    _waker(FakeClient({101: msg}), agent_key).handle(_edit(101, ["mentioned"]))
+    _waker(FakeClient({101: msg}), agent_key).handle(_edit(101, ["soft_mentioned"]))
     assert spawned == ([101] if woke else [])
 
 

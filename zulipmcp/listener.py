@@ -48,6 +48,7 @@ class Config:
     opencode_model: str = ""
     opencode_agent: str = ""
     backend_flags: list[str] = field(default_factory=list)
+    wake_on: list[str] | None = None
 
     def __post_init__(self):
         if self.backend not in {"claude", "codex", "opencode"}:
@@ -129,9 +130,12 @@ def _spawn(cfg: Config, msg: dict[str, Any]) -> None:
     )
 
 
-# Flags that mean "this message mentions me". `soft_mentioned` is a flag some
-# servers set for mentions that don't notify; stock servers never send it.
-MENTION_FLAGS = frozenset({"mentioned", "soft_mentioned"})
+# Message flags that wake the listener when --wake-on isn't given.
+# `soft_mentioned` is a flag some servers set for mentions that don't
+# notify; stock servers never send it. An agent key posts as its human,
+# whose ordinary mentions are for the human, so it wakes on soft ones only.
+DEFAULT_WAKE_FLAGS = frozenset({"mentioned", "soft_mentioned"})
+AGENT_KEY_WAKE_FLAGS = frozenset({"soft_mentioned"})
 WOKEN_MAX = 10_000
 
 
@@ -157,6 +161,10 @@ class _Waker:
         self.client = client
         self.me = me
         self.agent_key = agent_key
+        if cfg.wake_on is not None:
+            self.wake_flags = frozenset(cfg.wake_on)
+        else:
+            self.wake_flags = AGENT_KEY_WAKE_FLAGS if agent_key else DEFAULT_WAKE_FLAGS
         # Edits to messages at or below the watermark never wake: a previous
         # process may already have woken for them. None means the startup
         # fetch failed; the first message event then sets it, and until one
@@ -176,7 +184,7 @@ class _Waker:
             msg = event["message"]
             if self.watermark is None:
                 self.watermark = msg["id"] - 1
-            if not MENTION_FLAGS.isdisjoint(event.get("flags", [])):
+            if not self.wake_flags.isdisjoint(event.get("flags", [])):
                 self.wake(msg)
         elif event.get("type") == "update_message":
             self._on_edit(event)
@@ -185,7 +193,7 @@ class _Waker:
         """Wake for a content edit that left a mention, unless already handled."""
         msg_id = event.get("message_id")
         if ("rendered_content" not in event  # topic/stream move, not a content edit
-                or MENTION_FLAGS.isdisjoint(event.get("flags", []))
+                or self.wake_flags.isdisjoint(event.get("flags", []))
                 or not isinstance(msg_id, int) or msg_id in self._woken
                 or self.watermark is None or msg_id <= self.watermark):
             return
@@ -302,7 +310,8 @@ def run(cfg: Config):
     agent_key = profile.get("agent_key") is not None
     waker = _Waker(cfg, client, me, agent_key, _newest_message_id(client))
     print(
-        f"[listener] Listening as user_id={me}, backend={cfg.backend}, log_dir={cfg.log_dir}",
+        f"[listener] Listening as user_id={me}, backend={cfg.backend}, "
+        f"wake_on={','.join(sorted(waker.wake_flags))}, log_dir={cfg.log_dir}",
         file=sys.stderr,
     )
     client.call_on_each_event(waker.handle, event_types=["message", "update_message"])
@@ -348,6 +357,14 @@ def main():
     p.add_argument(
         "--opencode-agent", default="",
         help="OpenCode agent name (passed as --agent)",
+    )
+    p.add_argument(
+        "--wake-on", type=lambda v: [f for f in v.split(",") if f], default=None,
+        metavar="FLAG[,FLAG...]",
+        help=(
+            "Message flags that start a session (default: mentioned,soft_mentioned; "
+            "soft_mentioned alone under an agent key)"
+        ),
     )
     p.add_argument(
         "backend_flags", nargs=argparse.REMAINDER,
