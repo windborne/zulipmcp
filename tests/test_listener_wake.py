@@ -217,3 +217,12 @@ def test_woken_ids_are_bounded(spawned: list[int], monkeypatch: pytest.MonkeyPat
 ])
 def test_newest_message_id(newest: dict[str, Any] | Exception, expected: int | None) -> None:
     assert listener._newest_message_id(FakeClient(newest=newest)) == expected
+
+
+@pytest.mark.parametrize(("value", "flags"), [
+    ("mentioned, soft_mentioned", ["mentioned", "soft_mentioned"]),
+    ("soft_mentioned", ["soft_mentioned"]),
+    ("", []),
+])
+def test_wake_on_parsing(value: str, flags: list[str]) -> None:
+    assert listener._flag_list(value) == flags

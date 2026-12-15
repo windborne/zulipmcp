@@ -165,10 +165,9 @@ class _Waker:
             self.wake_flags = frozenset(cfg.wake_on)
         else:
             self.wake_flags = AGENT_KEY_WAKE_FLAGS if agent_key else DEFAULT_WAKE_FLAGS
-        # Edits to messages at or below the watermark never wake: a previous
-        # process may already have woken for them. None means the startup
-        # fetch failed; the first message event then sets it, and until one
-        # arrives no edit wakes (missing a wake beats a duplicate one).
+        # Edits to ids at or below the watermark never wake, since an earlier
+        # process may have woken for them. None until known: the first
+        # message event sets it, and no edit wakes before then.
         self.watermark = watermark
         self._woken: dict[int, None] = {}  # insertion-ordered, bounded set
 
@@ -317,6 +316,10 @@ def run(cfg: Config):
     client.call_on_each_event(waker.handle, event_types=["message", "update_message"])
 
 
+def _flag_list(value: str) -> list[str]:
+    return [f.strip() for f in value.split(",") if f.strip()]
+
+
 def main():
     p = argparse.ArgumentParser(
         description="Zulip agent listener",
@@ -359,7 +362,7 @@ def main():
         help="OpenCode agent name (passed as --agent)",
     )
     p.add_argument(
-        "--wake-on", type=lambda v: [f for f in v.split(",") if f], default=None,
+        "--wake-on", type=_flag_list, default=None,
         metavar="FLAG[,FLAG...]",
         help=(
             "Message flags that start a session (default: mentioned,soft_mentioned; "
