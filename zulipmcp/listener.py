@@ -130,11 +130,12 @@ def _spawn(cfg: Config, msg: dict[str, Any]) -> None:
     )
 
 
-# Message flags that wake the listener when --wake-on isn't given.
-# `soft_mentioned` is a flag some servers set for mentions that don't
-# notify; stock servers never send it. An agent key posts as its human,
-# whose ordinary mentions are for the human, so it wakes on soft ones only.
-DEFAULT_WAKE_FLAGS = frozenset({"mentioned", "soft_mentioned"})
+# Message flags that wake the listener when --wake-on isn't given. A bot
+# wakes when someone mentions it explicitly. An agent key posts as its
+# human, whose ordinary mentions are for the human, so it wakes on soft
+# mentions: `soft_mentioned` is a flag some servers set for mentions that
+# don't notify (stock servers never send it).
+DEFAULT_WAKE_FLAGS = frozenset({"mentioned"})
 AGENT_KEY_WAKE_FLAGS = frozenset({"soft_mentioned"})
 WOKEN_MAX = 10_000
 
@@ -365,8 +366,8 @@ def main():
         "--wake-on", type=_flag_list, default=None,
         metavar="FLAG[,FLAG...]",
         help=(
-            "Message flags that start a session (default: mentioned,soft_mentioned; "
-            "soft_mentioned alone under an agent key)"
+            "Message flags that start a session (default: mentioned; "
+            "soft_mentioned under an agent key)"
         ),
     )
     p.add_argument(

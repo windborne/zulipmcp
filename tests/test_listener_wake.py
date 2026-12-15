@@ -69,8 +69,8 @@ def _edit(msg_id: int, flags: list[str], content: bool = True) -> dict[str, Any]
 
 @pytest.mark.parametrize(("flags", "woke"), [
     (["mentioned"], True),
-    (["soft_mentioned"], True),
-    (["read", "soft_mentioned"], True),
+    (["read", "mentioned"], True),
+    (["soft_mentioned"], False),  # a bot needs an explicit mention
     (["read"], False),
     ([], False),
 ])
@@ -96,6 +96,7 @@ def test_own_and_non_stream_messages(spawned: list[int], agent_key: bool,
 @pytest.mark.parametrize(("agent_key", "wake_on", "flags", "woke"), [
     (True, None, ["mentioned"], False),  # an agent key's loud mentions are its human's
     (True, None, ["soft_mentioned"], True),
+    (False, ["mentioned", "soft_mentioned"], ["soft_mentioned"], True),
     (True, ["mentioned", "soft_mentioned"], ["mentioned"], True),
     (False, ["soft_mentioned"], ["mentioned"], False),
     (False, [], ["mentioned", "soft_mentioned"], False),
@@ -106,10 +107,10 @@ def test_wake_on(spawned: list[int], agent_key: bool, wake_on: list[str] | None,
     assert spawned == ([101] if woke else [])
 
 
-@pytest.mark.parametrize("flag", ["mentioned", "soft_mentioned"])
-def test_edit_adding_a_mention_wakes_once(spawned: list[int], flag: str) -> None:
+@pytest.mark.parametrize(("agent_key", "flag"), [(False, "mentioned"), (True, "soft_mentioned")])
+def test_edit_adding_a_mention_wakes_once(spawned: list[int], agent_key: bool, flag: str) -> None:
     client = FakeClient({101: _msg(101)})
-    waker = _waker(client)
+    waker = _waker(client, agent_key)
     waker.handle(_new(_msg(101), []))
     waker.handle(_edit(101, [flag]))
     waker.handle(_edit(101, [flag]))  # a later edit keeps the flag
