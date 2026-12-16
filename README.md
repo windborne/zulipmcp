@@ -156,7 +156,7 @@ strictly so a project-local server with the same name cannot shadow it.
 
 ## Listener
 
-The optional `zulipmcp.listener` module watches Zulip for @mentions and spawns one headless agent session per (stream, topic). It supports Claude Code by default, Codex with `--backend codex`, and [OpenCode](https://opencode.ai/) with `--backend opencode`. It's the glue between Zulip events and the agent backend -- the MCP server handles all the Zulip tools, the listener just handles lifecycle.
+The optional `zulipmcp.listener` module watches Zulip for @mentions and spawns one headless agent session per (stream, topic). It also wakes on edits that add a mention to a stream message sent after the listener started. Under an agent key (a key that posts as its human), ordinary mentions are for the human, so it wakes on soft mentions instead (`soft_mentioned`, a flag some servers set for mentions that don't notify). `--wake-on` overrides either default. It supports Claude Code by default, Codex with `--backend codex`, and [OpenCode](https://opencode.ai/) with `--backend opencode`. It's the glue between Zulip events and the agent backend -- the MCP server handles all the Zulip tools, the listener just handles lifecycle.
 
 ```bash
 # Minimal -- uses ./.zuliprc, ./.mcp.json (if present), and the bundled default prompt
@@ -199,6 +199,7 @@ uv run python -m zulipmcp.listener --backend opencode -- --verbose
 | `--mcp-config` | `./.mcp.json` | Path to `.mcp.json` for agent sessions (used only if the file exists). Codex translates supported `command` and `url` servers into one-run `-c mcp_servers...` overrides. OpenCode embeds the translated config in `OPENCODE_CONFIG_CONTENT`. |
 | `--system-prompt` | `zulipmcp/default_system_prompt.md` | System prompt file. Claude receives it as an appended system prompt; Codex receives it as developer instructions; OpenCode receives it via the `instructions` config field. |
 | `--working-dir` | `.` | Working directory for spawned sessions |
+| `--wake-on` | `mentioned` (`soft_mentioned` under an agent key) | Comma-separated message flags that start a session; an empty value never wakes |
 | `--log-dir` | `./logs` | Directory for session log files |
 | `--codex-permission-mode` | `parity` | Codex-only permission preset. `parity` uses `--yolo` for full bypass like the Claude default and assumes external sandboxing; `workspace-write` and `read-only` use noninteractive sandboxed modes; `none` adds no permission flags. |
 | `--opencode-model` | *(none)* | OpenCode model in `provider/model` format (e.g. `anthropic/claude-sonnet-4-5`, `ollama/qwen3:235b`). When omitted, OpenCode uses its own default. |

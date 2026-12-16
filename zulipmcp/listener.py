@@ -48,6 +48,7 @@ class Config:
     opencode_model: str = ""
     opencode_agent: str = ""
     backend_flags: list[str] = field(default_factory=list)
+    wake_on: list[str] | None = None
 
     def __post_init__(self):
         if self.backend not in {"claude", "codex", "opencode"}:
@@ -72,15 +73,20 @@ def _slug(text: str) -> str:
     return slug[:100]
 
 
+def _session_alive(stream: str, topic: str) -> bool:
+    """True if a spawned session for this (stream, topic) is still running."""
+    with _lock:
+        p = _sessions.get((stream.lower(), topic.lower()))
+        return p is not None and p.poll() is None
+
+
 def _spawn(cfg: Config, msg: dict[str, Any]) -> None:
     """Launch an agent session for this message, if not already running."""
     stream, topic = msg["display_recipient"], msg["subject"]
     key = (stream.lower(), topic.lower())
 
-    with _lock:
-        p = _sessions.get(key)
-        if p and p.poll() is None:
-            return  # session alive
+    if _session_alive(stream, topic):
+        return
 
     cfg.log_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d_%H%M%S")
@@ -124,8 +130,157 @@ def _spawn(cfg: Config, msg: dict[str, Any]) -> None:
     )
 
 
+# Message flags that wake the listener when --wake-on isn't given. A bot
+# wakes when someone mentions it explicitly. An agent key posts as its
+# human, whose ordinary mentions are for the human, so it wakes on soft
+# mentions: `soft_mentioned` is a flag some servers set for mentions that
+# don't notify (stock servers never send it).
+DEFAULT_WAKE_FLAGS = frozenset({"mentioned"})
+AGENT_KEY_WAKE_FLAGS = frozenset({"soft_mentioned"})
+WOKEN_MAX = 10_000
+
+
+def _newest_message_id(client: Any) -> int | None:
+    """Newest message id visible at startup, or None if it can't be fetched."""
+    try:
+        res = client.get_messages({
+            "anchor": "newest", "num_before": 1, "num_after": 0, "apply_markdown": False,
+        })
+    except Exception:
+        return None
+    if res.get("result") != "success":
+        return None
+    return max((m["id"] for m in res.get("messages", [])), default=0)
+
+
+class _Waker:
+    """Turn mention events into agent sessions: one wake path for new and edited messages."""
+
+    def __init__(self, cfg: Config, client: Any, me: int, agent_key: bool,
+                 watermark: int | None) -> None:
+        self.cfg = cfg
+        self.client = client
+        self.me = me
+        self.agent_key = agent_key
+        if cfg.wake_on is not None:
+            self.wake_flags = frozenset(cfg.wake_on)
+        else:
+            self.wake_flags = AGENT_KEY_WAKE_FLAGS if agent_key else DEFAULT_WAKE_FLAGS
+        # Edits to ids at or below the watermark never wake, since an earlier
+        # process may have woken for them. None until known: the first
+        # message event sets it, and no edit wakes before then.
+        self.watermark = watermark
+        self._woken: dict[int, None] = {}  # insertion-ordered, bounded set
+
+    def handle(self, event: dict[str, Any]) -> None:
+        """Event callback. A failed request skips this event; raising would stop the listener."""
+        try:
+            self._dispatch(event)
+        except Exception as e:
+            print(f"[listener] Skipped {event.get('type')} event: {e!r}", file=sys.stderr)
+
+    def _dispatch(self, event: dict[str, Any]) -> None:
+        if event.get("type") == "message":
+            msg = event["message"]
+            if self.watermark is None:
+                self.watermark = msg["id"] - 1
+            if not self.wake_flags.isdisjoint(event.get("flags", [])):
+                self.wake(msg)
+        elif event.get("type") == "update_message":
+            self._on_edit(event)
+
+    def _on_edit(self, event: dict[str, Any]) -> None:
+        """Wake for a content edit that left a mention, unless already handled."""
+        msg_id = event.get("message_id")
+        if ("rendered_content" not in event  # topic/stream move, not a content edit
+                or self.wake_flags.isdisjoint(event.get("flags", []))
+                or not isinstance(msg_id, int) or msg_id in self._woken
+                or self.watermark is None or msg_id <= self.watermark):
+            return
+        res = self.client.get_raw_message(msg_id)
+        if res.get("result") != "success":
+            return
+        msg = res["message"]
+        # A running session hears only new messages, so it would never see
+        # this edit. Leave it unrecorded so an edit after the session ends
+        # still wakes, and skip the :eyes: since nothing will answer.
+        if msg.get("type") == "stream" and _session_alive(msg["display_recipient"], msg["subject"]):
+            return
+        self.wake(msg)
+
+    def wake(self, msg: dict[str, Any]) -> None:
+        """Subscribe if needed, ack with :eyes:, and spawn a session for ``msg``."""
+        if (msg.get("type") != "stream" or msg["id"] in self._woken
+                or zulip_core.is_own_message(msg, self.me, self.agent_key)):
+            return
+        stream = msg["display_recipient"]
+        topic = msg["subject"]
+
+        # Ids are recorded only after the lookups, so a request that fails
+        # here leaves the message free to wake on a later edit.
+        if not self._is_subscribed(stream):
+            if self._is_stream_private(stream):
+                self._record(msg["id"])
+                # Private stream the bot wasn't invited to — send error
+                if zulip_core.is_stream_write_allowed(stream):
+                    try:
+                        self.client.send_message({
+                            "type": "stream",
+                            "to": stream,
+                            "topic": topic,
+                            "content": PRIVATE_STREAM_NOT_INVITED,
+                        })
+                    except Exception as e:
+                        print(f"[listener] Failed to send private-stream error to #{stream} > {topic}: {e}",
+                              file=sys.stderr)
+                return
+
+            # Public stream — auto-subscribe so the session can read/listen
+            if self._ensure_subscribed(stream):
+                print(f"[listener] Auto-subscribed to public stream #{stream}", file=sys.stderr)
+            else:
+                print(f"[listener] Failed to auto-subscribe to #{stream}", file=sys.stderr)
+
+        self._record(msg["id"])
+        try:
+            self.client.add_reaction({"message_id": msg["id"], "emoji_name": "eyes"})
+        except Exception:
+            pass
+        _spawn(self.cfg, msg)
+
+    def _record(self, msg_id: int) -> None:
+        self._woken[msg_id] = None
+        if len(self._woken) > WOKEN_MAX:
+            del self._woken[next(iter(self._woken))]
+
+    def _is_subscribed(self, stream_name: str) -> bool:
+        """Check if the bot is subscribed to a stream."""
+        result = self.client.get_subscriptions()
+        if result.get("result") != "success":
+            return False
+        return any(
+            sub["name"].lower() == stream_name.lower()
+            for sub in result.get("subscriptions", [])
+        )
+
+    def _is_stream_private(self, stream_name: str) -> bool:
+        """Check if a stream is private (invite_only) via the Zulip API."""
+        result = self.client.get_streams(include_public=True, include_subscribed=True)
+        if result.get("result") != "success":
+            return True  # can't determine — assume private (safer)
+        for s in result.get("streams", []):
+            if s["name"].lower() == stream_name.lower():
+                return s.get("invite_only", False)
+        return True  # stream not in results — must be private (all public streams are always returned)
+
+    def _ensure_subscribed(self, stream_name: str) -> bool:
+        """Subscribe the bot to a public stream. Returns True on success."""
+        result = self.client.add_subscriptions(streams=[{"name": stream_name}])
+        return result.get("result") == "success"
+
+
 def run(cfg: Config):
-    """Block forever, dispatching @mentions to _spawn()."""
+    """Block forever, dispatching mentions (new or edited in) to _spawn()."""
     if not cfg.zuliprc.exists():
         raise FileNotFoundError(
             f"Zulip config not found: {cfg.zuliprc} "
@@ -149,74 +304,21 @@ def run(cfg: Config):
         finally:
             cfg.backend_flags = saved
     client = zulip.Client(config_file=str(cfg.zuliprc))
-    me = client.get_profile()["user_id"]
+    profile = client.get_profile()
+    me = profile["user_id"]
+    # Servers with agent keys return agent_key on /users/me only for one.
+    agent_key = profile.get("agent_key") is not None
+    waker = _Waker(cfg, client, me, agent_key, _newest_message_id(client))
     print(
-        f"[listener] Listening as user_id={me}, backend={cfg.backend}, log_dir={cfg.log_dir}",
+        f"[listener] Listening as user_id={me}, backend={cfg.backend}, "
+        f"wake_on={','.join(sorted(waker.wake_flags))}, log_dir={cfg.log_dir}",
         file=sys.stderr,
     )
+    client.call_on_each_event(waker.handle, event_types=["message", "update_message"])
 
-    def _is_subscribed(stream_name: str) -> bool:
-        """Check if the bot is subscribed to a stream."""
-        result = client.get_subscriptions()
-        if result.get("result") != "success":
-            return False
-        return any(
-            sub["name"].lower() == stream_name.lower()
-            for sub in result.get("subscriptions", [])
-        )
 
-    def _is_stream_private(stream_name: str) -> bool:
-        """Check if a stream is private (invite_only) via the Zulip API."""
-        result = client.get_streams(include_public=True, include_subscribed=True)
-        if result.get("result") != "success":
-            return True  # can't determine — assume private (safer)
-        for s in result.get("streams", []):
-            if s["name"].lower() == stream_name.lower():
-                return s.get("invite_only", False)
-        return True  # stream not in results — must be private (all public streams are always returned)
-
-    def _ensure_subscribed(stream_name: str) -> bool:
-        """Subscribe the bot to a public stream. Returns True on success."""
-        result = client.add_subscriptions(streams=[{"name": stream_name}])
-        return result.get("result") == "success"
-
-    def handle(event):
-        msg = event["message"]
-        if (msg.get("type") == "stream"
-                and "mentioned" in event.get("flags", [])
-                and msg.get("sender_id") != me):
-            stream = msg["display_recipient"]
-            topic = msg["subject"]
-
-            if not _is_subscribed(stream):
-                if _is_stream_private(stream):
-                    # Private stream the bot wasn't invited to — send error
-                    if zulip_core.is_stream_write_allowed(stream):
-                        try:
-                            client.send_message({
-                                "type": "stream",
-                                "to": stream,
-                                "topic": topic,
-                                "content": PRIVATE_STREAM_NOT_INVITED,
-                            })
-                        except Exception as e:
-                            print(f"[listener] Failed to send private-stream error to #{stream} > {topic}: {e}",
-                                  file=sys.stderr)
-                    return
-
-                # Public stream — auto-subscribe so the session can read/listen
-                if _ensure_subscribed(stream):
-                    print(f"[listener] Auto-subscribed to public stream #{stream}", file=sys.stderr)
-                else:
-                    print(f"[listener] Failed to auto-subscribe to #{stream}", file=sys.stderr)
-
-            try:
-                client.add_reaction({"message_id": msg["id"], "emoji_name": "eyes"})
-            except Exception:
-                pass
-            _spawn(cfg, msg)
-
-    client.call_on_each_event(handle, event_types=["message"])
+def _flag_list(value: str) -> list[str]:
+    return [f.strip() for f in value.split(",") if f.strip()]
 
 
 def main():
@@ -259,6 +361,14 @@ def main():
     p.add_argument(
         "--opencode-agent", default="",
         help="OpenCode agent name (passed as --agent)",
+    )
+    p.add_argument(
+        "--wake-on", type=_flag_list, default=None,
+        metavar="FLAG[,FLAG...]",
+        help=(
+            "Message flags that start a session (default: mentioned; "
+            "soft_mentioned under an agent key)"
+        ),
     )
     p.add_argument(
         "backend_flags", nargs=argparse.REMAINDER,
