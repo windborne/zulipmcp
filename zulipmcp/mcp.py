@@ -1652,7 +1652,8 @@ def run_server(transport: str = "stdio", host: str = "127.0.0.1", port: int = 82
     the session tools (tagged ``SESSION_TAG``) and the local filesystem
     tools (tagged ``LOCAL_FS_TAG``) are hidden and session auto-init is
     skipped: one process-wide session and one host filesystem can't be
-    shared by several accounts.
+    shared by several accounts. ``ZULIPMCP_READ_ONLY`` with a resolver
+    raises ValueError.
     """
     _setup_logging()
     # Resolve auth before session auto-init so a bad config stops startup before any Zulip call.
@@ -1668,13 +1669,15 @@ def run_server(transport: str = "stdio", host: str = "127.0.0.1", port: int = 82
     elif mcp.auth is None:  # keep a provider an embedder set on mcp.auth
         mcp.auth = _auth_from_env("/mcp" if transport == "http" else "/sse")
     read_only = zulip_core.is_read_only()
+    resolver = zulip_core.has_client_resolver()
+    if read_only and resolver:
+        raise ValueError("ZULIPMCP_READ_ONLY is not supported with a client resolver.")
     if read_only:
         _logger.info("run_server: ZULIPMCP_READ_ONLY set, hiding write tools")
         mcp.disable(tags={WRITE_TAG})
     if transport != "stdio" and mcp.auth is not None:
         _logger.info("run_server: auth on, hiding local filesystem tools")
         mcp.disable(tags={LOCAL_FS_TAG})
-    resolver = zulip_core.has_client_resolver()
     if resolver:
         _logger.info("run_server: client resolver set, hiding session and local filesystem tools")
         mcp.disable(tags={SESSION_TAG, LOCAL_FS_TAG})

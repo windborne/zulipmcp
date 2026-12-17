@@ -156,3 +156,66 @@ def test_resolver_refused_in_read_only_mode(monkeypatch: pytest.MonkeyPatch) -> 
     core.set_client_resolver(lambda: pytest.fail("resolver called in read-only mode"))
     with pytest.raises(core.ReadOnlyError):
         core.get_client()
+
+
+def test_run_server_refuses_read_only_with_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ZULIPMCP_READ_ONLY", "1")
+    core.set_client_resolver(_FakeClient)
+    with pytest.raises(ValueError, match="ZULIPMCP_READ_ONLY"):
+        zmcp.run_server(transport="http", stateless=True, auth=_StubAuth())
+
+
+class _Account:
+    """Records every client method called on it, under the account it belongs to."""
+
+    base_url = "https://zulip.example.com/api/"
+
+    def __init__(self, name: str, calls: list[tuple[str, str]]) -> None:
+        self.name, self.email, self._calls = name, f"{name}@example.com", calls
+
+    def __getattr__(self, method: str):
+        def call(*args, **kwargs) -> dict:
+            self._calls.append((self.name, method))
+            return {"result": "success"}
+        return call
+
+
+_DUMMY = {"string": "x", "integer": 1, "number": 1, "boolean": False, "object": {}}
+# Optional arguments some tools need before they make any Zulip call.
+_EXTRA_ARGS = {"get_messages": {"message_id": 1}, "search_messages": {"query": "x"}}
+
+
+def _dummy(prop: dict):
+    if "enum" in prop:
+        return prop["enum"][0]
+    prop = next((t for t in prop.get("anyOf", []) if t.get("type") != "null"), prop)
+    return [_dummy(prop["items"])] if prop["type"] == "array" else _DUMMY[prop["type"]]
+
+
+def _dummy_args(tool: dict) -> dict:
+    schema = tool["inputSchema"]
+    args = {name: _dummy(schema["properties"][name]) for name in schema.get("required", [])}
+    return args | _EXTRA_ARGS.get(tool["name"], {})
+
+
+def test_every_tool_uses_its_callers_account(monkeypatch: pytest.MonkeyPatch, isolated: list[str]) -> None:
+    """A tool that keeps a client, or state, from another caller fails here."""
+    calls: list[tuple[str, str]] = []
+    accounts = {name: _Account(name, calls) for name in ("alice", "bob")}
+
+    def resolver() -> _Account:
+        token = get_access_token()
+        assert token is not None
+        return accounts[token.token]
+
+    core.set_client_resolver(resolver)
+    with _serve(monkeypatch) as client:
+        tools = _rpc(client, "tools/list", {})["tools"]
+        for tool in tools:
+            for who in ("alice", "bob", "alice"):
+                calls.clear()
+                monkeypatch.setitem(HEADERS, "Authorization", f"Bearer {who}")
+                _rpc(client, "tools/call", {"name": tool["name"], "arguments": _dummy_args(tool)})
+                assert calls, f"{tool['name']} made no Zulip call; extend _EXTRA_ARGS"
+                assert {name for name, _ in calls} == {who}, (tool["name"], who, calls)
+    assert isolated == [] and core._client is None
