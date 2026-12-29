@@ -246,7 +246,7 @@ The typing indicator starts on `set_context()` and after every `reply()`, and st
 
 Some Zulip servers issue agent keys: an API key that posts as its human but stamps each message with an `actor` (`{"name", "model", "harness"}`).
 
-- `reply`, `send_message`, `send_direct_message` and `edit_message` require `model`, the agent's exact model id, on any server. `end_session`'s farewell reuses the last one given.
+- `reply`, `send_message`, `send_direct_message` and `edit_message` require `model` on any server. Pass the full model ID for the current turn, including version and variant. Append the reasoning effort with a hyphen when known. For example, `gpt-6.3-astra` at `ultra` effort becomes `gpt-6.3-astra-ultra`. If effort is unknown or unsupported, pass the full ID alone. The `end_session` farewell reuses the last value.
 - Those writes also send `harness`, the MCP client's `clientInfo` title (else name). The agent never passes it.
 - Each param is sent only when non-empty. Stock Zulip ignores both and never returns `actor`.
 - A message with `actor` renders `actor="name · model · harness"` on its `<msg>` tag, and `verify_message` adds an `@ACTOR` line.

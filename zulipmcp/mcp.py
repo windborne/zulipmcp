@@ -463,7 +463,10 @@ def reply(content: str, model: str) -> str:
 
     Args:
         content: The message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5).
+        model: Your full model ID for this turn, including version and variant.
+            Use the active settings from your harness when available. Append the
+            reasoning effort with a hyphen when known (e.g. gpt-6.3-astra-ultra).
+            Otherwise use the ID alone (e.g. claude-opus-5-5). Never abbreviate or guess.
 
     Returns:
         Confirmation with the sent message ID.
@@ -1187,7 +1190,10 @@ def send_message(stream: str, topic: str, content: str, model: str) -> str:
         stream: Stream/channel name.
         topic: Topic name.
         content: Message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5).
+        model: Your full model ID for this turn, including version and variant.
+            Use the active settings from your harness when available. Append the
+            reasoning effort with a hyphen when known (e.g. gpt-6.3-astra-ultra).
+            Otherwise use the ID alone (e.g. claude-opus-5-5). Never abbreviate or guess.
     """
     err = _reject_if_cannot_write(stream)
     if err:
@@ -1210,7 +1216,10 @@ def send_direct_message(recipients: list[str], content: str, model: str) -> str:
     Args:
         recipients: List of email addresses to send to (e.g., ["user@example.com"]).
         content: Message content (supports Zulip markdown).
-        model: Your exact model id (e.g. claude-opus-5-5).
+        model: Your full model ID for this turn, including version and variant.
+            Use the active settings from your harness when available. Append the
+            reasoning effort with a hyphen when known (e.g. gpt-6.3-astra-ultra).
+            Otherwise use the ID alone (e.g. claude-opus-5-5). Never abbreviate or guess.
     """
     if not recipients:
         return "Error: No recipients specified."
@@ -1300,7 +1309,10 @@ def edit_message(message_id: int, content: str, model: str) -> str:
     Args:
         message_id: The ID of the message to edit (from reply confirmation).
         content: The new message content.
-        model: Your exact model id (e.g. claude-opus-5-5).
+        model: Your full model ID for this turn, including version and variant.
+            Use the active settings from your harness when available. Append the
+            reasoning effort with a hyphen when known (e.g. gpt-6.3-astra-ultra).
+            Otherwise use the ID alone (e.g. claude-opus-5-5). Never abbreviate or guess.
 
     Returns:
         Confirmation or error message.
