@@ -463,10 +463,8 @@ def reply(content: str, model: str) -> str:
 
     Args:
         content: The message content (supports Zulip markdown).
-        model: Your full current model ID, including version and variant, plus
-            "-<effort>" only when you know your reasoning effort (e.g.
-            gpt-6.3-astra-ultra, claude-opus-5-6-high). Never abbreviate or guess;
-            if you weren't told your exact ID, use the most specific name you were given.
+        model: The most specific model ID you were given, plus "-<effort>" when
+            known (e.g. gpt-6.3-astra-ultra, claude-opus-5-6-high).
 
     Returns:
         Confirmation with the sent message ID.
@@ -1190,10 +1188,8 @@ def send_message(stream: str, topic: str, content: str, model: str) -> str:
         stream: Stream/channel name.
         topic: Topic name.
         content: Message content (supports Zulip markdown).
-        model: Your full current model ID, including version and variant, plus
-            "-<effort>" only when you know your reasoning effort (e.g.
-            gpt-6.3-astra-ultra, claude-opus-5-6-high). Never abbreviate or guess;
-            if you weren't told your exact ID, use the most specific name you were given.
+        model: The most specific model ID you were given, plus "-<effort>" when
+            known (e.g. gpt-6.3-astra-ultra, claude-opus-5-6-high).
     """
     err = _reject_if_cannot_write(stream)
     if err:
@@ -1216,10 +1212,8 @@ def send_direct_message(recipients: list[str], content: str, model: str) -> str:
     Args:
         recipients: List of email addresses to send to (e.g., ["user@example.com"]).
         content: Message content (supports Zulip markdown).
-        model: Your full current model ID, including version and variant, plus
-            "-<effort>" only when you know your reasoning effort (e.g.
-            gpt-6.3-astra-ultra, claude-opus-5-6-high). Never abbreviate or guess;
-            if you weren't told your exact ID, use the most specific name you were given.
+        model: The most specific model ID you were given, plus "-<effort>" when
+            known (e.g. gpt-6.3-astra-ultra, claude-opus-5-6-high).
     """
     if not recipients:
         return "Error: No recipients specified."
@@ -1309,10 +1303,8 @@ def edit_message(message_id: int, content: str, model: str) -> str:
     Args:
         message_id: The ID of the message to edit (from reply confirmation).
         content: The new message content.
-        model: Your full current model ID, including version and variant, plus
-            "-<effort>" only when you know your reasoning effort (e.g.
-            gpt-6.3-astra-ultra, claude-opus-5-6-high). Never abbreviate or guess;
-            if you weren't told your exact ID, use the most specific name you were given.
+        model: The most specific model ID you were given, plus "-<effort>" when
+            known (e.g. gpt-6.3-astra-ultra, claude-opus-5-6-high).
 
     Returns:
         Confirmation or error message.
